@@ -1,0 +1,5 @@
+customtkinter>=5.2
+huawei-lte-api>=1.7
+tplinkrouterc6u>=5.0
+speedtest-cli>=2.1
+requests>=2.31

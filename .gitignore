@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# PyInstaller
+build/
+dist/
+*.spec
+
+# Router firmware/NV dumps hold the IMEI and other device data
+*.img
+*dump*
