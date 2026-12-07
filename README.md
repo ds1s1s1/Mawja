@@ -1,8 +1,8 @@
-<h1 align="center">DS1 Router Lock</h1>
+<h1 align="center">Mawja (موجة)</h1>
 
 <p align="center">
   <b>Band and cell locking for 4G/5G home routers.</b><br>
-  A Windows app for Huawei, Brovi, TP-Link and ZTE routers: lock bands and towers, watch your signal, run speed tests and keep your ping stable. In English, Arabic and Spanish.
+  A standalone portable Windows app for Huawei, Brovi, TP-Link and ZTE routers: lock bands and towers, watch live CA/EN-DC RF telemetry, run speed tests and keep your ping stable. In English, Arabic and Spanish.
 </p>
 
 <p align="center">
@@ -26,21 +26,23 @@
 </p>
 
 > [!IMPORTANT]
-> DS1 Router Lock has **only been tested on Saudi networks**. The band presets are built around the bands Saudi carriers use, so on other networks they may not help or may not connect at all. The manual band lock and the tower scan work with any band your router supports.
+> Mawja (formerly DS1 Router Lock) has **only been tested on Saudi networks**. The band presets are built around the bands Saudi carriers use, so on other networks they may not help or may not connect at all. The manual band lock and the tower scan work with any band your router supports.
 
 ## Features
 
 - **Band locking**: lock any mix of 4G (B1 to B41) and 5G (n1 to n78) bands, or pick a ready-made combination
-- **Cell lock**: pin the router to one cell (PCI + EARFCN) so it stops hopping to a busy one
+- **Pro CA / EN-DC RF telemetry**: live per-carrier bandwidth, MIMO RI, CQI, modulation, EN-DC badge, and human-readable Rx/Tx throughput
+- **Native router band scan**: trigger on-router 4G/5G band discovery on TP-Link Archer NX600
+- **Cell lock**: pin the router to one cell (PCI + EARFCN) so it stops hopping to a busy one (where firmware allows)
 - **Tower scan**: tries each band where you are and ranks them by signal and congestion
 - **Real CA test**: checks whether your line actually gets carrier aggregation and locks the best 4G + 5G bands (TP-Link)
 - **Speed tests**: 12-stream download test and a bufferbloat test (ping while downloading)
 - **Auto optimizer**: finds and locks the most stable band for gaming or the fastest one for downloads
 - **Guards**: put the band lock back if the router drops it, wake 5G up when it falls back, reconnect when ping gets too high
-- **Antenna alignment**: live RSRP/SINR meter with a beep that gets higher as the signal improves
+- **Antenna alignment**: live animated RSRP/SINR meter with a beep that gets higher as the signal improves
 - **SIM and SMS**: PIN/PUK unlock, auto unlock on connect, read and send SMS
 - **Gaming**: DMZ/UPnP on the router, DNS presets and TCP tweaks on Windows
-- **Profiles**: save several routers; passwords and PINs are encrypted with Windows DPAPI
+- **Profiles**: save several routers; passwords and PINs are encrypted with Windows DPAPI (seamlessly migrates existing DS1 Router Lock profiles)
 - **Three languages**: English, Arabic and Spanish, picked from your Windows language and switchable in the top bar
 
 ## Supported routers
@@ -52,14 +54,14 @@
 | Huawei | H122-373 (CPE Pro 2), H112-370 / H112-372 (CPE Pro), H312-371, B818-263, B628 / B535 / B715 | `192.168.8.1` |
 | ZTE | MC801A, MC888 / MC888 Pro, MC889, MU5001 / MU5120 | `192.168.0.1` |
 
-Not every feature is available on every model. Cell lock depends on what the carrier's firmware allows, and the CA test currently works with TP-Link only.
+Not every feature is available on every model. Cell lock depends on what the carrier's firmware allows, and the native band scan / CA test currently work with TP-Link only.
 
 ## Installation
 
-### Download
+### Download (Standalone Portable `.exe`)
 
-1. Get `DS1-Router-Lock.exe` from the [latest release](https://github.com/ds1s1s1/ds1-router-lock/releases/latest).
-2. Run it. Nothing to install.
+1. Get `Mawja.exe` from the [latest release](https://github.com/ds1s1s1/ds1-router-lock/releases/latest).
+2. Run it directly — **standalone portable executable, nothing to install**.
 
 > [!NOTE]
 > The exe isn't code-signed, so Windows SmartScreen may warn you the first time. Click **More info** and then **Run anyway**. Some antivirus tools also flag PyInstaller apps by mistake; you can always [build it yourself](#building-from-source).
@@ -107,7 +109,7 @@ That's expected. The router has to reconnect to the tower on the new band. With 
 <details>
 <summary><b>Where are my settings stored?</b></summary>
 <br>
-In <code>%APPDATA%\DS1 Router Lock</code>. Router passwords and SIM PINs are encrypted with Windows DPAPI, so only your Windows account on that PC can read them. Profiles from versions before 6.0 are imported automatically, but their passwords have to be typed in once more.
+In <code>%APPDATA%\Mawja</code>. Existing profiles and settings from <code>%APPDATA%\DS1 Router Lock</code> are read automatically with zero credential loss. Router passwords and SIM PINs are encrypted with Windows DPAPI, so only your Windows account on that PC can read them.
 </details>
 
 <details>
@@ -122,19 +124,19 @@ No. It shows whether the modem is locked, but removing the lock needs an unlock 
 build.bat
 ```
 
-This installs the requirements and PyInstaller and creates `dist\DS1-Router-Lock.exe`.
+This builds the lean standalone portable executable at `dist\Mawja.exe` using the project virtualenv (`A:\DevStack\venvs\ds1-router-lock`) with heavy unused packages excluded.
 
-To run the tests:
+To run the offline test suite:
 
 ```sh
-py -m unittest discover -s tests -t .
+py -m unittest discover -s tests -t . -v
 ```
 
 ## Contributing
 
 - **Translations** live in [`ds1_router_lock/locales`](ds1_router_lock/locales). The English text in the code is the key, and a test checks that every string is translated.
 - **New TP-Link models**: run `py tools/tplink_probe.py <router IP> <password>` and open an issue with the output. IMEI, IMSI, ICCID and PIN fields are hidden.
-- **Bug reports**: the **Copy diagnostics and report a problem** button in the Help tab copies a report and opens a new issue. Check it before posting; the cell ID is already hidden.
+- **Bug reports**: use **Copy diagnostics and report a problem** or the opt-in **Send diagnostic report** option in the Help tab. Cell IDs, passwords, tokens, and hardware identifiers are stripped automatically.
 
 ## Disclaimer
 

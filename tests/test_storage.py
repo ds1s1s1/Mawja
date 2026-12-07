@@ -35,6 +35,34 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(loaded['Home']['sim_pin'], '1234')
         self.assertTrue(loaded['Home']['auto_pin'])
 
+    def test_seamless_migration_from_legacy_ds1_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            legacy_profiles = os.path.join(tmp, 'DS1 Router Lock', 'profiles.json')
+            legacy_settings = os.path.join(tmp, 'DS1 Router Lock', 'settings.json')
+            new_profiles = os.path.join(tmp, 'Mawja', 'profiles.json')
+            new_settings = os.path.join(tmp, 'Mawja', 'settings.json')
+
+            # Seed legacy DS1 Router Lock folder using real DPAPI encryption
+            with mock.patch.object(storage, 'PROFILES_FILE', legacy_profiles), \
+                    mock.patch.object(storage, 'SETTINGS_FILE', legacy_settings):
+                storage.save_profiles({'NX600': {'model': 'TP-Link Archer NX600 (5G)', 'ip': '192.168.1.1',
+                                                 'password': 'migrated-pwd', 'sim_pin': '4321', 'auto_pin': False}})
+                storage.save_settings({'language': 'ar', 'telemetry_enabled': True})
+
+            # Read via Mawja paths when Mawja folder does not exist yet
+            with mock.patch.object(storage, 'PROFILES_FILE', new_profiles), \
+                    mock.patch.object(storage, 'SETTINGS_FILE', new_settings), \
+                    mock.patch.object(storage, 'LEGACY_PROFILES_FILE', legacy_profiles), \
+                    mock.patch.object(storage, 'LEGACY_SETTINGS_FILE', legacy_settings), \
+                    mock.patch.object(storage, 'OLD_PROFILES_FILE', os.path.join(tmp, 'missing.json')):
+                loaded_p = storage.load_profiles()
+                loaded_s = storage.load_settings()
+
+        self.assertEqual(loaded_p['NX600']['password'], 'migrated-pwd')
+        self.assertEqual(loaded_p['NX600']['sim_pin'], '4321')
+        self.assertEqual(loaded_s.get('language'), 'ar')
+        self.assertTrue(loaded_s.get('telemetry_enabled'))
+
 
 if __name__ == '__main__':
     unittest.main()

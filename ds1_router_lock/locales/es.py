@@ -2,6 +2,7 @@
 
 STRINGS = {
     # Top bar and profiles
+    'Mawja': 'Mawja',
     'Name for this router profile:': 'Nombre para este perfil de router:',
     'Save router profile': 'Guardar perfil de router',
     'Profile saved: {name}': 'Perfil guardado: {name}',
@@ -16,9 +17,20 @@ STRINGS = {
     'Paste': 'Pegar',
     'Connect': 'Conectar',
     'Reboot': 'Reiniciar',
-    'Not connected ●': 'Sin conexión ●',
-    'Connected ●': 'Conectado ●',
-    'Connection failed ●': 'Error de conexión ●',
+    'Connected': 'Conectado',
+    'Connection failed': 'Error de conexión',
+    'Working...': 'Trabajando...',
+    'Scanning {target} bands...': 'Escaneando bandas {target}...',
+    'Testing CA...': 'Probando CA...',
+    'Applying fix...': 'Aplicando solución...',
+    'Running speed test...': 'Midiendo velocidad...',
+    'Testing bufferbloat...': 'Probando bufferbloat...',
+    'Hunting gateway...': 'Buscando pasarela...',
+    'Reconnecting...': 'Reconectando...',
+    'Locking bands...': 'Bloqueando bandas...',
+    'Scanning towers...': 'Escaneando torres...',
+    'Benchmarking ping...': 'Midiendo ping...',
+    'Benchmarking speed...': 'Midiendo velocidad...',
 
     # Status cards
     'Active bands and CA': 'Bandas activas y CA',
@@ -58,8 +70,8 @@ STRINGS = {
     'Clear log': 'Borrar registro',
     'Ready ({version}). Pick your router model, type its password and press Connect.':
         'Listo ({version}). Elige el modelo de tu router, escribe su contraseña y pulsa Conectar.',
-    'Note: DS1 Router Lock has only been tested on Saudi networks. Band presets and results may differ with other carriers.':
-        'Nota: DS1 Router Lock solo se ha probado en redes de Arabia Saudí. Las combinaciones de bandas y los resultados pueden variar con otros operadores.',
+    'Note: Mawja has only been tested on Saudi networks. Band presets and results may differ with other carriers.':
+        'Nota: Mawja solo se ha probado en redes de Arabia Saudí. Las combinaciones de bandas y los resultados pueden variar con otros operadores.',
     'Password pasted.': 'Contraseña pegada.',
 
     # Bands tab
@@ -79,6 +91,16 @@ STRINGS = {
     'Checks whether your line really gets CA and locks the best band of each generation':
         'Comprueba si tu línea consigue CA real y bloquea la mejor banda de cada generación',
     'The CA test only works with TP-Link routers for now.': 'Por ahora la prueba de CA solo funciona con routers TP-Link.',
+    'Native 4G band scan': 'Escaneo nativo 4G',
+    'Native 5G band scan': 'Escaneo nativo 5G',
+    'Native router band scan is only supported on TP-Link NX600 routers.':
+        'El escaneo nativo de bandas solo es compatible con routers TP-Link NX600.',
+    'Starting native {target} band scan on the router...': 'Iniciando escaneo nativo de bandas {target} en el router...',
+    'Native {target} band scan found {count} band(s): {bands}':
+        'El escaneo {target} encontró {count} banda(s): {bands}',
+    'Native {target} band scan returned no bands.': 'El escaneo nativo {target} no devolvió bandas.',
+    'Native band scan failed: {error}': 'Falló el escaneo nativo de bandas: {error}',
+    'current ISP': 'operador actual',
     'Starting the CA test: reading the bands your carrier offers...':
         'Iniciando la prueba de CA: leyendo las bandas de tu operador...',
     'Could not find any available 4G bands. Try again.': 'No se encontraron bandas 4G disponibles. Inténtalo de nuevo.',
@@ -139,9 +161,9 @@ STRINGS = {
     'Enter the PCI and EARFCN first, or press "Use current cell".': 'Introduce primero el PCI y el EARFCN, o pulsa "Usar celda actual".',
     'Cell lock settings sent to the ZTE router.': 'Ajustes de bloqueo de celda enviados al router ZTE.',
     'Cell lock command sent through {endpoint}.': 'Orden de bloqueo de celda enviada por {endpoint}.',
-    "Could not lock the cell. Your carrier's firmware may have this feature turned off (cell_lock_support_enable=0).":
-        'No se pudo bloquear la celda. Puede que el firmware de tu operador tenga esta función desactivada (cell_lock_support_enable=0).',
     'Cell lock error: {error}': 'Error al bloquear la celda: {error}',
+    'Cell lock is disabled on TP-Link NX600 firmware (INCLUDE_LTE_CELL_LOCK=0) and is not supported.':
+        'El bloqueo de celda está desactivado en el firmware TP-Link NX600 (INCLUDE_LTE_CELL_LOCK=0) y no es compatible.',
     'Starting the tower scan (distance and congestion per band)...':
         'Iniciando el escaneo de torres (distancia y congestión por banda)...',
     'Testing {band}...': 'Probando {band}...',
@@ -203,6 +225,9 @@ STRINGS = {
     'Turn off': 'Desactivar',
     'Apply DNS and tune TCP for gaming': 'Aplicar DNS y ajustar TCP para juegos',
     'Gaming port settings updated on the router.': 'Ajustes de puertos para juegos actualizados en el router.',
+    'Gaming port result — DMZ: {dmz} | UPnP: {upnp}': 'Resultado de puertos — DMZ: {dmz} | UPnP: {upnp}',
+    'DMZ and UPnP writes are not supported on TP-Link yet (unverified firmware schema).':
+        'Los cambios de DMZ y UPnP aún no son compatibles en TP-Link (esquema de firmware no verificado).',
     'DNS and network settings applied.': 'DNS y ajustes de red aplicados.',
     "Windows didn't accept the DNS change. Run the app as administrator, or set the DNS in your network adapter settings.":
         'Windows no aceptó el cambio de DNS. Ejecuta la aplicación como administrador o cambia el DNS en los ajustes del adaptador de red.',
@@ -222,6 +247,11 @@ STRINGS = {
     'Message sent.': 'Mensaje enviado.',
     'Could not send the message: {error}': 'No se pudo enviar el mensaje: {error}',
     'No SIM card': 'Sin tarjeta SIM',
+    'SIM card error': 'Error de tarjeta SIM',
+    'SIM locked': 'SIM bloqueada',
+    'SIM permanently locked': 'SIM bloqueada permanentemente',
+    'SIM PIN/PUK changes are not supported on TP-Link yet (read-only SIM status only).':
+        'Los cambios de PIN/PUK aún no son compatibles en TP-Link (solo lectura del estado de la SIM).',
     'Checking...': 'Comprobando...',
     'SIM ready ✓': 'SIM lista ✓',
     'PIN disabled (ready)': 'PIN desactivado (lista)',
@@ -270,6 +300,15 @@ STRINGS = {
     'Help and feedback': 'Ayuda y comentarios',
     'Project page on GitHub': 'Página del proyecto en GitHub',
     'Copy diagnostics and report a problem': 'Copiar diagnóstico e informar de un problema',
+    'Send diagnostic report': 'Enviar informe de diagnóstico',
+    'Send anonymous crash reports (opt-in)': 'Enviar informes anónimos de fallos (opcional)',
+    'Anonymous crash reporting enabled (opt-in).': 'Envío de informes anónimos de fallos activado (opcional).',
+    'Anonymous crash reporting disabled.': 'Envío de informes anónimos de fallos desactivado.',
+    'Sending diagnostic report...': 'Enviando informe de diagnóstico...',
+    'Diagnostic report sent (fingerprint: {fp}).': 'Informe de diagnóstico enviado (huella: {fp}).',
+    'Telemetry endpoint is not configured yet. Use "Copy diagnostics" or set DS1_TELEMETRY_URL.':
+        'El servidor de diagnóstico aún no está configurado. Usa "Copiar diagnóstico" o define DS1_TELEMETRY_URL.',
+    'Could not send the diagnostic report ({status}).': 'No se pudo enviar el informe de diagnóstico ({status}).',
     'Only tested on Saudi networks. The band presets may not suit other carriers.':
         'Solo se ha probado en redes de Arabia Saudí. Las combinaciones de bandas pueden no servir para otros operadores.',
     'The router isn\'t connected yet.\n\n1. Pick your router model from the list at the top\n2. Type the router\'s admin password\n3. Press Connect, then come back and press "Check my connection"':
@@ -308,9 +347,6 @@ STRINGS = {
         'El campo de contraseña está vacío. Escríbela o pulsa "Pegar" primero.',
     'Connecting to {model} ({ip})...': 'Conectando con {model} ({ip})...',
     'Connected to {model}.': 'Conectado a {model}.',
-    'Login failed. Check the password and close the router page in your browser.':
-        'Error al iniciar sesión. Revisa la contraseña y cierra la página del router en el navegador.',
-    'The router rejected the session.': 'El router rechazó la sesión.',
     'Connected. Settings saved to the profile.': 'Conectado. Ajustes guardados en el perfil.',
     'Connection error: {error}': 'Error de conexión: {error}',
     'Reconnecting to the tower to refresh the route...': 'Reconectando con la torre para renovar la ruta...',
@@ -327,14 +363,21 @@ STRINGS = {
         'La librería de TP-Link no está instalada. Ejecuta: py -m pip install tplinkrouterc6u',
     'Connected to the TP-Link router via {client} ({url}, user={user})':
         'Conectado al router TP-Link con {client} ({url}, user={user})',
-    'Connected to the TP-Link router via auto-detection ({url})': 'Conectado al router TP-Link por detección automática ({url})',
     'Could not log in to the TP-Link router ({url}): {error}': 'No se pudo iniciar sesión en el router TP-Link ({url}): {error}',
+    'TP-Link authentication rejected ({error}). Stopped retrying to avoid admin lockout.':
+        'Autenticación rechazada en TP-Link ({error}). Se detuvieron los reintentos para evitar el bloqueo.',
     'Band lock is not available: this client has no req_act/ActItem.':
         'El bloqueo de banda no está disponible: este cliente no tiene req_act/ActItem.',
-    'Network mode note: {error}': 'Nota sobre el modo de red: {error}',
     'Band lock applied, mode: {mode} | bands: [{bands}]': 'Bloqueo de banda aplicado, modo: {mode} | bandas: [{bands}]',
     'auto': 'auto',
     'Band lock through DEV2_LTE_BAND_SEARCH failed: {error}': 'Falló el bloqueo de banda con DEV2_LTE_BAND_SEARCH: {error}',
     'Could not read the available bands: {error}': 'No se pudieron leer las bandas disponibles: {error}',
+    'Warning: locking 5G bands without a 4G anchor in {mode} mode may break 5G NSA service.':
+        'Aviso: bloquear bandas 5G sin una banda 4G de anclaje en modo {mode} puede cortar el servicio 5G NSA.',
+    'TP-Link NX600 only supports Internal or External antenna modes (Auto/MIX is not supported).':
+        'TP-Link NX600 solo admite antena interna o externa (Automática/MIX no es compatible).',
+    'Antenna mode applied ({mode}).': 'Modo de antena aplicado ({mode}).',
+    'WAN reattach did not report a connected state before timeout.':
+        'La reconexión WAN no informó estado conectado antes de agotar el tiempo.',
     'ZTE login failed. Check the password.': 'Error al iniciar sesión en el ZTE. Revisa la contraseña.',
 }

@@ -2,21 +2,30 @@
 
 from .i18n import tr_noop
 
-APP_NAME = 'DS1 Router Lock'
+APP_NAME = 'Mawja'
 REPO_URL = 'https://github.com/ds1s1s1/ds1-router-lock'
 ISSUES_URL = REPO_URL + '/issues/new'
+# Optional HTTPS ingest endpoint for opt-in crash/diagnostic telemetry.
+# Overridable via DS1_TELEMETRY_URL; empty string disables sending cleanly.
+TELEMETRY_ENDPOINT_URL = ''
 
-COLOR_BG = '#0b0f19'
-COLOR_CARD = '#131b2e'
-COLOR_CARD_ALT = '#182238'
-COLOR_ACCENT = '#2563eb'
-COLOR_ACCENT_HOVER = '#1d4ed8'
-COLOR_SUCCESS = '#10b981'
+# Elevated obsidian/slate dark theme palette
+COLOR_BG = '#080C14'
+COLOR_CARD = '#101726'
+COLOR_CARD_ALT = '#151F32'
+COLOR_BORDER = '#1E2C44'
+COLOR_SURFACE_MUTED = '#1E293B'
+COLOR_LOG_BG = '#060911'
+COLOR_ACCENT = '#2563EB'
+COLOR_ACCENT_HOVER = '#1D4ED8'
+COLOR_5G = '#22D3EE'
+COLOR_LTE = '#38BDF8'
+COLOR_SUCCESS = '#10B981'
 COLOR_SUCCESS_HOVER = '#059669'
-COLOR_WARN = '#f59e0b'
-COLOR_DANGER = '#ef4444'
-COLOR_TEXT_MAIN = '#f8fafc'
-COLOR_TEXT_MUTED = '#94a3b8'
+COLOR_WARN = '#F59E0B'
+COLOR_DANGER = '#F43F5E'
+COLOR_TEXT_MAIN = '#F8FAFC'
+COLOR_TEXT_MUTED = '#94A3B8'
 
 # Per-model settings:
 #   type        how we talk to it: tplink, zte, huawei_std or brovi_new
@@ -95,12 +104,12 @@ NETWORK_MODES = [
     ('08', tr_noop('5G SA only')),
 ]
 
-# (name, code sent to the router, description)
+# (name, canonical key, description) — mapped per router family in the backend
 ANTENNA_MODES = [
-    ('Auto', '2', tr_noop('Automatic')),
-    ('External', '1', tr_noop('External antenna')),
-    ('Internal', '0', tr_noop('Internal antenna')),
-    ('MIX', '3', tr_noop('Internal + external')),
+    ('Auto', 'auto', tr_noop('Automatic')),
+    ('External', 'external', tr_noop('External antenna')),
+    ('Internal', 'internal', tr_noop('Internal antenna')),
+    ('MIX', 'mix', tr_noop('Internal + external')),
 ]
 
 # (primary DNS, secondary DNS, description). None switches back to DHCP.

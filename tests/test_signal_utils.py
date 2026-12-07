@@ -6,6 +6,8 @@ from ds1_router_lock.signal_utils import band_mask, describe_tower, hex_to_band_
 class SignalUtilsTests(unittest.TestCase):
     def test_parse_db_num(self):
         self.assertEqual(parse_db_num('-97dBm'), -97)
+        self.assertEqual(parse_db_num('-11.5dB'), -11.5)
+        self.assertEqual(parse_db_num('-10.0dB'), -10)
         self.assertEqual(parse_db_num('12dB'), 12)
         self.assertEqual(parse_db_num('--'), -999)
         self.assertEqual(parse_db_num(None), -999)
@@ -14,9 +16,10 @@ class SignalUtilsTests(unittest.TestCase):
         self.assertEqual(band_mask([1, 3]), 0x5)
         self.assertEqual(f'{band_mask(["1", "3", "28"]):X}', '8000005')
         self.assertEqual(hex_to_band_numbers('8008000005'), [1, 3, 28, 40])
+        self.assertEqual(hex_to_band_numbers('7A0080800D5'), [1, 3, 5, 7, 8, 20, 28, 38, 40, 41, 42, 43])
 
     def test_auto_masks_have_no_bands(self):
-        for mask in ('AUTO', '7FFFFFFFFFFFFFFF', '7a0080800d5', '0xA3E2AB0908DF', '', None):
+        for mask in ('AUTO', '7FFFFFFFFFFFFFFF', '0xA3E2AB0908DF', '', None):
             self.assertEqual(hex_to_band_numbers(mask), [])
 
     def test_describe_tower_levels(self):

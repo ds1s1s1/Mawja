@@ -1,0 +1,583 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MotionConfig } from 'framer-motion';
+import { getApi, waitForPyWebView } from './api';
+import { HeaderBar } from './components/HeaderBar';
+import { LogDrawer, ToastStack } from './components/LogDrawer';
+import { TabWorkspace } from './components/TabWorkspace';
+import { TelemetryHero } from './components/TelemetryHero';
+import { createTranslator } from './i18nExtra';
+import type {
+  AlignmentData,
+  BenchmarkRow,
+  BootstrapData,
+  ConnectionState,
+  CustomPreset,
+  HistorySample,
+  LangCode,
+  LogEntry,
+  NativeScanResult,
+  NeighborCell,
+  PingMatrixRow,
+  ProfileEntry,
+  SignalData,
+  SimStatusData,
+  SmsMessage,
+  SpeedData,
+  TabKey,
+  TaskStatus,
+  ToastItem,
+  TowerRow,
+  WatchdogsState,
+} from './types';
+
+const MAX_LOG_LINES = 500;
+const MAX_HISTORY_SAMPLES = 60;
+const TAB_ORDER: TabKey[] = ['bands', 'sector', 'speed', 'guards', 'gaming', 'help'];
+
+export function App() {
+  const [boot, setBoot] = useState<BootstrapData | null>(null);
+  const [demoMode, setDemoMode] = useState(false);
+  const [bridgeMissing, setBridgeMissing] = useState(false);
+
+  const [lang, setLang] = useState<LangCode>('en');
+  const [profiles, setProfiles] = useState<Record<string, ProfileEntry>>({});
+  const [activeProfile, setActiveProfile] = useState('');
+  const [customPresets, setCustomPresets] = useState<CustomPreset[]>([]);
+  const [model, setModel] = useState('TP-Link Archer NX600 (5G)');
+  const [ip, setIp] = useState('192.168.1.1');
+  const [password, setPassword] = useState('');
+
+  const [connection, setConnection] = useState<ConnectionState>({
+    connected: false,
+    status: 'disconnected',
+    engine: null,
+    model: null,
+    ip: '192.168.1.1',
+    capabilities: {
+      cell_lock: false,
+      cell_lock_code: '',
+      cell_lock_reason: '',
+      dmz_upnp: false,
+      dmz_upnp_reason: '',
+      sim_pin_write: false,
+      sim_pin_reason: '',
+      native_band_scan: false,
+      ca_test: false,
+      antenna_modes: ['auto', 'internal', 'external', 'mix'],
+      sms_send: false,
+      neighbors: false,
+    },
+  });
+  const [signal, setSignal] = useState<SignalData | null>(null);
+  const [history, setHistory] = useState<HistorySample[]>([]);
+  const [task, setTask] = useState<TaskStatus>({ busy: false, label: '', progress: null });
+  const [watchdogs, setWatchdogs] = useState<WatchdogsState>({
+    auto_reattach: true,
+    ca_keepalive: true,
+    band_guard: true,
+    ping_guard: false,
+    guard_5g: false,
+    auto_pin: false,
+    ping_limit_ms: 130,
+    ping_server_label: '',
+    alignment_active: false,
+    alignment_sound: true,
+  });
+
+  const [activeTab, setActiveTab] = useState<TabKey>('bands');
+  const [logOpen, setLogOpen] = useState(false);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastSeq = useRef(0);
+  const lastPingRef = useRef<number | null>(null);
+
+  const [nativeScan, setNativeScan] = useState<NativeScanResult | null>(null);
+  const [caTest, setCaTest] = useState<{ summary: string; combo: string; n4: number; n5: number } | null>(null);
+  const [towerRows, setTowerRows] = useState<TowerRow[]>([]);
+  const [towerSummary, setTowerSummary] = useState('');
+  const [speed, setSpeed] = useState<SpeedData | null>(null);
+  const [pingMatrix, setPingMatrix] = useState<PingMatrixRow[]>([]);
+  const [benchmarkRows, setBenchmarkRows] = useState<BenchmarkRow[]>([]);
+  const [alignment, setAlignment] = useState<AlignmentData>({ active: false });
+  const [simStatus, setSimStatus] = useState<SimStatusData | null>(null);
+  const [smsMessages, setSmsMessages] = useState<SmsMessage[]>([]);
+  const [assistantText, setAssistantText] = useState('');
+  const [assistantHasAction, setAssistantHasAction] = useState(false);
+  const [telemetryEnabled, setTelemetryEnabled] = useState(false);
+
+  const pushToast = useCallback((message: string, level: ToastItem['level'] = 'info') => {
+    toastSeq.current += 1;
+    const id = toastSeq.current;
+    const ts = new Date().toTimeString().slice(0, 8);
+    setToasts((prev) => [...prev.slice(-3), { id, message, level, ts }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 4500);
+  }, []);
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const appendHistoryFromSignal = useCallback((s: SignalData) => {
+    const rxNum = s.rx_speed != null && s.rx_speed !== '' ? Number(s.rx_speed) : NaN;
+    const rxMbps = Number.isFinite(rxNum) ? Math.round((rxNum / 1_000_000) * 100) / 100 : null;
+    const ping = typeof s.ping_ms === 'number' ? s.ping_ms : lastPingRef.current;
+    const sample: HistorySample = {
+      ts: s.ts || new Date().toTimeString().slice(0, 8),
+      sinr4g: s.sinr_4g_num,
+      sinr5g: s.nr_active ? s.sinr_5g_num : null,
+      pingMs: ping,
+      rxMbps,
+    };
+    setHistory((prev) => [...prev.slice(-(MAX_HISTORY_SAMPLES - 1)), sample]);
+  }, []);
+
+  // Instant RTL/LTR direction switch with zero restart
+  useEffect(() => {
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    document.documentElement.lang = lang;
+    document.title = lang === 'ar' ? `موجة — Mawja ${boot?.version ?? ''}`.trim() : `Mawja ${boot?.version ?? ''}`.trim();
+  }, [lang, boot?.version]);
+
+  // Global keyboard shortcuts: Ctrl+R (refresh), Ctrl+1..6 (tabs), Ctrl+L (log drawer)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.altKey || e.metaKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 'r') {
+        e.preventDefault();
+        if (connection.connected) {
+          void getApi()?.refresh_signal();
+        }
+      } else if (key === 'l') {
+        e.preventDefault();
+        setLogOpen((v) => !v);
+      } else if (key >= '1' && key <= '6') {
+        const idx = Number(key) - 1;
+        if (TAB_ORDER[idx]) {
+          e.preventDefault();
+          setActiveTab(TAB_ORDER[idx]);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [connection.connected]);
+
+  // Global push handler invoked by Python's window.evaluate_js
+  useEffect(() => {
+    window.__mawjaDispatch = (eventName: string, payload: unknown) => {
+      switch (eventName) {
+        case 'log': {
+          const entry = payload as LogEntry;
+          setLogs((prev) => {
+            const next = [...prev, entry];
+            return next.length > MAX_LOG_LINES ? next.slice(next.length - MAX_LOG_LINES) : next;
+          });
+          break;
+        }
+        case 'connection': {
+          const st = payload as ConnectionState;
+          setConnection(st);
+          if (st.ip) setIp(st.ip);
+          break;
+        }
+        case 'signal': {
+          const s = payload as SignalData | null;
+          setSignal(s);
+          if (s) {
+            appendHistoryFromSignal(s);
+          } else {
+            setHistory([]);
+          }
+          break;
+        }
+        case 'neighbors': {
+          const nbr = payload as { lte: NeighborCell[]; nr: NeighborCell[] };
+          setSignal((prev) => (prev ? { ...prev, neighbors: nbr } : prev));
+          break;
+        }
+        case 'task_status':
+          setTask(payload as TaskStatus);
+          break;
+        case 'toast': {
+          const item = payload as { message: string; level?: ToastItem['level'] };
+          pushToast(item.message, item.level ?? 'info');
+          break;
+        }
+        case 'profiles': {
+          const p = payload as { profiles: Record<string, ProfileEntry>; active_profile: string };
+          setProfiles(p.profiles);
+          setActiveProfile(p.active_profile);
+          break;
+        }
+        case 'native_scan':
+          setNativeScan(payload as NativeScanResult);
+          break;
+        case 'ca_test':
+          setCaTest(payload as { summary: string; combo: string; n4: number; n5: number });
+          break;
+        case 'tower_scan': {
+          const d = payload as { rows: TowerRow[]; summary?: string };
+          setTowerRows(d.rows || []);
+          if (d.summary) setTowerSummary(d.summary);
+          break;
+        }
+        case 'speed': {
+          const sp = payload as SpeedData;
+          setSpeed(sp);
+          if (typeof sp.idle_ping === 'number') {
+            lastPingRef.current = sp.idle_ping;
+          }
+          break;
+        }
+        case 'ping_matrix': {
+          const pm = payload as { rows: PingMatrixRow[] };
+          setPingMatrix(pm.rows || []);
+          const firstValid = pm.rows?.find((r) => typeof r.avg_ms === 'number');
+          if (firstValid?.avg_ms != null) lastPingRef.current = firstValid.avg_ms;
+          break;
+        }
+        case 'benchmark': {
+          const bm = payload as { rows: BenchmarkRow[] };
+          setBenchmarkRows(bm.rows || []);
+          break;
+        }
+        case 'alignment':
+          setAlignment(payload as AlignmentData);
+          break;
+        case 'sim_status':
+          setSimStatus(payload as SimStatusData);
+          break;
+        case 'sms_list': {
+          const d = payload as { messages: SmsMessage[] };
+          setSmsMessages(d.messages || []);
+          break;
+        }
+        case 'assistant': {
+          const d = payload as { text: string; has_action: boolean };
+          setAssistantText(d.text || '');
+          setAssistantHasAction(Boolean(d.has_action));
+          break;
+        }
+      }
+    };
+    return () => {
+      delete window.__mawjaDispatch;
+    };
+  }, [appendHistoryFromSignal, pushToast]);
+
+  // Bootstrap from pywebview (or dev-only mock harness)
+  useEffect(() => {
+    let active = true;
+    waitForPyWebView().then(async ({ api, demo }) => {
+      if (!active) return;
+      if (!api) {
+        setBridgeMissing(true);
+        return;
+      }
+      setDemoMode(demo);
+      const res = await api.get_bootstrap();
+      if (!active || !res.ok || !res.data) {
+        setBridgeMissing(true);
+        return;
+      }
+      const d = res.data;
+      setBoot(d);
+      setLang(d.language);
+      setProfiles(d.profiles);
+      setCustomPresets(d.custom_presets || []);
+      const firstProfName = d.active_profile || Object.keys(d.profiles)[0] || '';
+      setActiveProfile(firstProfName);
+      const prof = d.profiles[firstProfName];
+      if (prof) {
+        if (prof.model && d.models[prof.model]) setModel(prof.model);
+        if (prof.ip) setIp(prof.ip);
+        setPassword(prof.password || '');
+      }
+      setConnection(d.connection);
+      setSignal(d.signal);
+      if (d.signal) appendHistoryFromSignal(d.signal);
+      setTask(d.task);
+      setWatchdogs(d.watchdogs);
+      setLogs(d.logs || []);
+      setTelemetryEnabled(Boolean(d.settings?.telemetry_enabled));
+    });
+    return () => {
+      active = false;
+    };
+  }, [appendHistoryFromSignal]);
+
+  const t = useMemo(
+    () => createTranslator(lang, boot?.translations ?? { en: {}, ar: {}, es: {} }),
+    [lang, boot?.translations],
+  );
+
+  const callApi = useCallback(
+    async <T,>(
+      fn: (api: NonNullable<ReturnType<typeof getApi>>) => Promise<{ ok: boolean; data: T | null; error: string | null }>,
+    ) => {
+      const api = getApi();
+      if (!api) return null;
+      try {
+        const res = await fn(api);
+        if (!res.ok && res.error) {
+          pushToast(res.error, 'error');
+        }
+        return res;
+      } catch (e) {
+        pushToast(String(e), 'error');
+        return null;
+      }
+    },
+    [pushToast],
+  );
+
+  const handleSelectProfile = (name: string) => {
+    setActiveProfile(name);
+    const p = profiles[name];
+    if (!p) return;
+    if (p.model && boot?.models[p.model]) setModel(p.model);
+    if (p.ip) setIp(p.ip);
+    setPassword(p.password || '');
+  };
+
+  const handleChangeModel = (nextModel: string) => {
+    setModel(nextModel);
+    const defIp = boot?.models[nextModel]?.default_ip;
+    if (defIp) setIp(defIp);
+  };
+
+  const handleChangeLang = async (next: LangCode) => {
+    setLang(next);
+    await callApi((api) => api.set_language(next));
+  };
+
+  const copyText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      pushToast(t('Copied to clipboard'), 'success');
+    } catch {
+      // Fallback handled in Python copy_diagnostic_report via clip.exe
+    }
+  };
+
+  if (bridgeMissing) {
+    return (
+      <div className="h-full flex items-center justify-center bg-[#060A12] p-6">
+        <div className="instrument-card rounded-2xl p-6 max-w-md text-center space-y-2">
+          <h1 className="text-lg font-semibold text-cyan-300">Mawja</h1>
+          <p className="text-xs text-slate-300">{t('Backend not connected')}</p>
+          <p className="rf-num text-[11px] text-slate-500">python run.py</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!boot) {
+    return (
+      <div className="h-full flex items-center justify-center bg-[#060A12]">
+        <div className="flex items-center gap-2.5 text-slate-400 text-xs">
+          <span className="h-2.5 w-2.5 rounded-full bg-cyan-400 animate-pulse" />
+          <span className="font-semibold text-slate-200">Mawja</span>
+        </div>
+      </div>
+    );
+  }
+
+  const auraClass = !connection.connected
+    ? 'aura-disconnected'
+    : signal?.is_endc || signal?.nr_active
+      ? 'aura-endc'
+      : 'aura-lte';
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="relative h-full w-full flex flex-col bg-[#060A12] overflow-hidden">
+        {/* Dynamic ambient glow reacting smoothly to live link state */}
+        <div
+          className={`pointer-events-none fixed inset-x-0 top-0 h-56 transition-all duration-700 ${auraClass}`}
+          aria-hidden="true"
+        />
+
+        <main className="relative z-10 flex-1 min-h-0 flex flex-col gap-2.5 p-3 max-w-[1600px] w-full mx-auto">
+          <HeaderBar
+            version={boot.version}
+            demoMode={demoMode}
+            lang={lang}
+            onChangeLang={handleChangeLang}
+            profiles={profiles}
+            activeProfile={activeProfile}
+            onSelectProfile={handleSelectProfile}
+            onSaveProfile={async (name) => {
+              const res = await callApi((api) => api.save_profile(name, model, ip, password));
+              if (res?.ok && res.data) {
+                setProfiles(res.data.profiles);
+                setActiveProfile(res.data.active_profile);
+                pushToast(t('Profile saved: {name}', { name }), 'success');
+              }
+            }}
+            onRenameProfile={async (oldName, newName) => {
+              const res = await callApi((api) => api.rename_profile(oldName, newName));
+              if (res?.ok && res.data) {
+                setProfiles(res.data.profiles);
+                setActiveProfile(res.data.active_profile);
+                pushToast(t('Profile saved: {name}', { name: newName }), 'success');
+              }
+            }}
+            onDeleteProfile={async (name) => {
+              const res = await callApi((api) => api.delete_profile(name));
+              if (res?.ok && res.data) {
+                setProfiles(res.data.profiles);
+                setActiveProfile(res.data.active_profile);
+                const nextP = res.data.profiles[res.data.active_profile];
+                if (nextP) {
+                  setModel(nextP.model);
+                  setIp(nextP.ip);
+                  setPassword(nextP.password || '');
+                }
+              }
+            }}
+            models={boot.models}
+            model={model}
+            onChangeModel={handleChangeModel}
+            ip={ip}
+            onChangeIp={setIp}
+            password={password}
+            onChangePassword={setPassword}
+            connection={connection}
+            busy={task.busy}
+            onConnect={() => void callApi((api) => api.connect(model, ip, password, activeProfile))}
+            onDisconnect={() => void callApi((api) => api.disconnect())}
+            onReboot={() => void callApi((api) => api.reboot())}
+            t={t}
+          />
+
+          <TelemetryHero
+            connection={connection}
+            signal={signal}
+            history={history}
+            task={task}
+            onRefresh={() => void callApi((api) => api.refresh_signal())}
+            onReconnect={() => void callApi((api) => api.reattach_wan())}
+            t={t}
+          />
+
+          <TabWorkspace
+            activeTab={activeTab}
+            onChangeTab={setActiveTab}
+            boot={boot}
+            customPresets={customPresets}
+            connection={connection}
+            signal={signal}
+            task={task}
+            watchdogs={watchdogs}
+            nativeScan={nativeScan}
+            caTest={caTest}
+            towerRows={towerRows}
+            towerSummary={towerSummary}
+            speed={speed}
+            pingMatrix={pingMatrix}
+            benchmarkRows={benchmarkRows}
+            alignment={alignment}
+            simStatus={simStatus}
+            smsMessages={smsMessages}
+            assistantText={assistantText}
+            assistantHasAction={assistantHasAction}
+            telemetryEnabled={telemetryEnabled}
+            actions={{
+              applyCustomBands: (b4, b5, m) => void callApi((api) => api.apply_custom_bands(b4, b5, m)),
+              applyBandPreset: (mask, m) => void callApi((api) => api.apply_band_preset(mask, m)),
+              saveCustomPreset: async (name, b4, b5, m) => {
+                const res = await callApi((api) => api.save_custom_preset(name, b4, b5, m));
+                if (res?.ok && res.data) {
+                  setCustomPresets(res.data.custom_presets);
+                  pushToast(t('Profile saved: {name}', { name }), 'success');
+                }
+              },
+              deleteCustomPreset: async (name) => {
+                const res = await callApi((api) => api.delete_custom_preset(name));
+                if (res?.ok && res.data) setCustomPresets(res.data.custom_presets);
+              },
+              runNativeBandScan: (tgt) => void callApi((api) => api.run_native_band_scan(tgt)),
+              runCaTest: () => void callApi((api) => api.run_ca_test()),
+              reattachWan: () => void callApi((api) => api.reattach_wan()),
+              scanTowers: () => void callApi((api) => api.scan_towers()),
+              scanNeighbors: () => void callApi((api) => api.scan_neighbors()),
+              applyCellLock: (p, e, en) => void callApi((api) => api.apply_cell_lock(p, e, en)),
+              runSpeedtest: (srv) => void callApi((api) => api.run_speedtest(srv)),
+              runBufferbloat: (srv) => void callApi((api) => api.run_bufferbloat(srv)),
+              runPingMatrix: () => void callApi((api) => api.run_ping_matrix()),
+              runPingBenchmark: (srv) => void callApi((api) => api.run_ping_benchmark(srv)),
+              runSpeedBenchmark: () => void callApi((api) => api.run_speed_benchmark()),
+              startGatewayHunter: (ms, srv) => void callApi((api) => api.start_gateway_hunter(ms, srv)),
+              setWatchdog: async (name, enabled, value) => {
+                const res = await callApi((api) => api.set_watchdog(name, enabled, value));
+                if (res?.ok) {
+                  setWatchdogs((prev) => ({
+                    ...prev,
+                    ...(name === 'ping_limit_ms'
+                      ? { ping_limit_ms: Number(value) || prev.ping_limit_ms }
+                      : name === 'ping_server_label'
+                        ? { ping_server_label: String(value) }
+                        : { [name]: enabled }),
+                  }));
+                }
+              },
+              setAntennaMode: (m) => void callApi((api) => api.set_antenna_mode(m)),
+              toggleAlignment: async (en, snd) => {
+                const res = await callApi((api) => api.toggle_alignment_mode(en, snd));
+                if (res?.ok && res.data) {
+                  setAlignment((prev) => ({ ...prev, active: res.data!.active }));
+                }
+              },
+              applyGamingNat: (pIp, en) => void callApi((api) => api.apply_gaming_nat(pIp, en)),
+              applyWindowsDns: (d1, d2) => void callApi((api) => api.apply_windows_dns(d1, d2)),
+              refreshSimStatus: () => void callApi((api) => api.refresh_sim_status()),
+              enterPin: (pin) => void callApi((api) => api.enter_pin(pin)),
+              enterPuk: (puk, np) => void callApi((api) => api.enter_puk(puk, np)),
+              fetchSms: () => void callApi((api) => api.fetch_sms()),
+              sendSms: (to, body) => void callApi((api) => api.send_sms(to, body)),
+              runSmartAssistant: (mt) => void callApi((api) => api.run_smart_assistant(mt)),
+              executeAdvisorAutofix: () => void callApi((api) => api.execute_advisor_autofix()),
+              setTelemetryEnabled: async (en) => {
+                const res = await callApi((api) => api.set_telemetry_enabled(en));
+                if (res?.ok) setTelemetryEnabled(en);
+              },
+              sendDiagnosticReport: () => void callApi((api) => api.send_diagnostic_report()),
+              copyDiagnosticReport: async (openIssues) => {
+                const res = await callApi((api) => api.copy_diagnostic_report(openIssues));
+                if (res?.ok && res.data?.report) {
+                  try {
+                    await navigator.clipboard.writeText(res.data.report);
+                  } catch {
+                    // Copied via Windows clip.exe fallback in Python
+                  }
+                  pushToast(t('Copied to clipboard'), 'success');
+                }
+              },
+              openRepo: () => void callApi((api) => api.open_external_url(boot.repo_url)),
+            }}
+            t={t}
+          />
+
+          <LogDrawer
+            open={logOpen}
+            onToggle={() => setLogOpen((v) => !v)}
+            logs={logs}
+            onClear={async () => {
+              setLogs([]);
+              await callApi((api) => api.clear_logs());
+            }}
+            onCopy={copyText}
+            t={t}
+          />
+        </main>
+
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </div>
+    </MotionConfig>
+  );
+}
+export default App;

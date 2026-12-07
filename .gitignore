@@ -8,6 +8,11 @@ build/
 dist/
 *.spec
 
+# Web UI dependencies & generated static bundle
+ui/node_modules/
+ds1_router_lock/web_dist/
+*.tsbuildinfo
+
 # Router firmware/NV dumps hold the IMEI and other device data
 *.img
 *dump*

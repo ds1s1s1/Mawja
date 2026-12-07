@@ -7,15 +7,19 @@ from .constants import COLOR_DANGER, COLOR_SUCCESS, COLOR_WARN
 from .i18n import tr
 
 # Masks that firmwares use to mean "all bands"
-AUTO_MASKS = ('AUTO', '7FFFFFFFFFFFFFFF', '7A0080800D5', '0XA3E2AB0908DF')
+# Note: 7A0080800D5 is a specific 12-band LTE set (B1/3/5/7/8/20/28/38/40/41/42/43), not Auto.
+AUTO_MASKS = ('AUTO', '7FFFFFFFFFFFFFFF', '0XA3E2AB0908DF')
 
 
 def parse_db_num(value):
-    """'-97dBm' -> -97. Returns -999 when there is no number."""
+    """'-97dBm' -> -97, '-11.5dB' -> -11.5. Returns -999 when there is no number."""
     if not value:
         return -999
-    match = re.search(r'(-?\d+)', str(value))
-    return int(match.group(1)) if match else -999
+    match = re.search(r'(-?\d+(?:\.\d+)?)', str(value))
+    if not match:
+        return -999
+    num = float(match.group(1))
+    return int(num) if num.is_integer() else num
 
 
 def band_mask(bands):

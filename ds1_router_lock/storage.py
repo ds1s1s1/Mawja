@@ -1,8 +1,9 @@
 """Saved router profiles and app settings.
 
-Everything lives in %APPDATA%\\DS1 Router Lock. Router passwords and SIM PINs
-are encrypted with Windows DPAPI, so only the same Windows user on the same
-PC can read them back.
+Everything lives in %APPDATA%\\Mawja (with automatic read-fallback migration from
+%APPDATA%\\DS1 Router Lock so existing profiles and DPAPI credentials carry over
+seamlessly). Router passwords and SIM PINs are encrypted with Windows DPAPI, so
+only the same Windows user on the same PC can read them back.
 """
 
 import base64
@@ -11,9 +12,15 @@ import json
 import os
 from ctypes import wintypes
 
-DATA_DIR = os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'DS1 Router Lock')
+_APPDATA_ROOT = os.environ.get('APPDATA') or os.path.expanduser('~')
+DATA_DIR = os.path.join(_APPDATA_ROOT, 'Mawja')
 PROFILES_FILE = os.path.join(DATA_DIR, 'profiles.json')
 SETTINGS_FILE = os.path.join(DATA_DIR, 'settings.json')
+
+# Seamless migration from pre-6.1 "DS1 Router Lock" folder (same Windows DPAPI key)
+LEGACY_DATA_DIR = os.path.join(_APPDATA_ROOT, 'DS1 Router Lock')
+LEGACY_PROFILES_FILE = os.path.join(LEGACY_DATA_DIR, 'profiles.json')
+LEGACY_SETTINGS_FILE = os.path.join(LEGACY_DATA_DIR, 'settings.json')
 
 # Versions before 6.0 kept profiles here
 OLD_PROFILES_FILE = os.path.join(os.path.expanduser('~'), '.router_opt_profiles_v52.json')
@@ -96,6 +103,8 @@ def _load_old_profiles():
 def load_profiles():
     data = _read_json(PROFILES_FILE)
     if data is None:
+        data = _read_json(LEGACY_PROFILES_FILE)
+    if data is None:
         data = _load_old_profiles()
 
     profiles = {}
@@ -128,6 +137,8 @@ def save_profiles(profiles):
 
 def load_settings():
     data = _read_json(SETTINGS_FILE)
+    if data is None:
+        data = _read_json(LEGACY_SETTINGS_FILE)
     return data if isinstance(data, dict) else {}
 
 

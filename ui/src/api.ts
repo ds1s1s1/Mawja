@@ -1,0 +1,92 @@
+import type { ApiResult, BootstrapData, CustomPreset, NeighborCell, PingMatrixRow } from './types';
+
+export interface PyWebViewApi {
+  get_bootstrap(): Promise<ApiResult<BootstrapData>>;
+  save_profile(name: string, model: string, ip: string, password: string, sim_pin?: string, auto_pin?: boolean): Promise<ApiResult<{ profiles: BootstrapData['profiles']; active_profile: string }>>;
+  rename_profile(old_name: string, new_name: string): Promise<ApiResult<{ profiles: BootstrapData['profiles']; active_profile: string }>>;
+  delete_profile(name: string): Promise<ApiResult<{ profiles: BootstrapData['profiles']; active_profile: string }>>;
+  save_custom_preset(name: string, bands_4g: number[], bands_5g: number[], mode?: string): Promise<ApiResult<{ custom_presets: CustomPreset[] }>>;
+  delete_custom_preset(name: string): Promise<ApiResult<{ custom_presets: CustomPreset[] }>>;
+  set_language(lang: string): Promise<ApiResult<{ language: string; dir: 'ltr' | 'rtl' }>>;
+  set_telemetry_enabled(enabled: boolean): Promise<ApiResult<{ telemetry_enabled: boolean }>>;
+  send_diagnostic_report(): Promise<ApiResult<{ sent: boolean; reason?: string; fingerprint: string }>>;
+  copy_diagnostic_report(open_issues?: boolean): Promise<ApiResult<{ report: string; copied: boolean }>>;
+  open_external_url(url: string): Promise<ApiResult<{ opened: boolean }>>;
+  clear_logs(): Promise<ApiResult<{ cleared: boolean }>>;
+  connect(model: string, ip: string, password: string, profile_name?: string): Promise<ApiResult<{ connecting: boolean }>>;
+  disconnect(): Promise<ApiResult<{ connected: boolean }>>;
+  reboot(): Promise<ApiResult<{ started: boolean }>>;
+  refresh_signal(): Promise<ApiResult<unknown>>;
+  reattach_wan(): Promise<ApiResult<{ started: boolean }>>;
+  apply_band_preset(lte_hex: string, mode?: string): Promise<ApiResult<{ started: boolean }>>;
+  apply_custom_bands(bands_4g: number[], bands_5g: number[], mode?: string): Promise<ApiResult<{ started: boolean }>>;
+  run_native_band_scan(target: '4g' | '5g'): Promise<ApiResult<{ started: boolean }>>;
+  run_ca_test(): Promise<ApiResult<{ started: boolean }>>;
+  scan_towers(): Promise<ApiResult<{ started: boolean }>>;
+  scan_neighbors(): Promise<ApiResult<{ lte: NeighborCell[]; nr: NeighborCell[] }>>;
+  apply_cell_lock(pci: string, earfcn: string, enable: boolean): Promise<ApiResult<{ started: boolean }>>;
+  run_speedtest(server_label?: string): Promise<ApiResult<{ started: boolean }>>;
+  run_bufferbloat(server_label?: string): Promise<ApiResult<{ started: boolean }>>;
+  run_ping_matrix(): Promise<ApiResult<{ rows?: PingMatrixRow[]; started?: boolean }>>;
+  run_ping_benchmark(server_label?: string): Promise<ApiResult<{ started: boolean }>>;
+  run_speed_benchmark(): Promise<ApiResult<{ started: boolean }>>;
+  start_gateway_hunter(target_ms: number, server_label?: string): Promise<ApiResult<{ started: boolean }>>;
+  set_watchdog(name: string, enabled: boolean, value?: unknown): Promise<ApiResult<unknown>>;
+  set_antenna_mode(mode: string): Promise<ApiResult<{ started: boolean; mode: string }>>;
+  toggle_alignment_mode(enable?: boolean, sound?: boolean): Promise<ApiResult<{ active: boolean; sound: boolean }>>;
+  apply_gaming_nat(pc_ip: string, enable: boolean): Promise<ApiResult<{ started: boolean }>>;
+  apply_windows_dns(dns1: string | null, dns2: string | null): Promise<ApiResult<{ started: boolean }>>;
+  refresh_sim_status(): Promise<ApiResult<{ started: boolean }>>;
+  enter_pin(pin: string): Promise<ApiResult<{ started: boolean }>>;
+  enter_puk(puk: string, new_pin: string): Promise<ApiResult<{ started: boolean }>>;
+  fetch_sms(): Promise<ApiResult<{ started: boolean }>>;
+  send_sms(phone: string, body: string): Promise<ApiResult<{ started: boolean }>>;
+  run_smart_assistant(mode_type: string): Promise<ApiResult<{ started: boolean }>>;
+  execute_advisor_autofix(): Promise<ApiResult<{ started: boolean }>>;
+}
+
+declare global {
+  interface Window {
+    pywebview?: { api?: PyWebViewApi };
+    __mawjaDispatch?: (eventName: string, payload: unknown) => void;
+    __mawjaDevSeed?: () => void;
+  }
+}
+
+export async function waitForPyWebView(timeoutMs = 2400): Promise<{ api: PyWebViewApi | null; demo: boolean }> {
+  if (window.pywebview?.api) {
+    return { api: window.pywebview.api, demo: false };
+  }
+
+  // Strictly dev-only mock harness (tree-shaken out of production Vite build)
+  const devTimeout = import.meta.env.DEV ? 250 : timeoutMs;
+  const realApi = await new Promise<PyWebViewApi | null>((resolve) => {
+    let settled = false;
+    const done = (api: PyWebViewApi | null) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('pywebviewready', onReady);
+      clearTimeout(timer);
+      resolve(api);
+    };
+    const onReady = () => done(window.pywebview?.api ?? null);
+    window.addEventListener('pywebviewready', onReady, { once: true });
+    const timer = window.setTimeout(() => done(window.pywebview?.api ?? null), devTimeout);
+  });
+
+  if (realApi) {
+    return { api: realApi, demo: false };
+  }
+
+  if (import.meta.env.DEV) {
+    const mod = await import('./mockBridge');
+    const mockApi = mod.installDevMockBridge();
+    return { api: mockApi, demo: true };
+  }
+
+  return { api: null, demo: false };
+}
+
+export function getApi(): PyWebViewApi | null {
+  return window.pywebview?.api ?? null;
+}

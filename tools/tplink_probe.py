@@ -1,12 +1,14 @@
 """Dump what a TP-Link 4G/5G router reports, to help support new models.
 
-Usage:  py tools/tplink_probe.py <router IP> <password>
+Usage:  py tools/tplink_probe.py <router IP> <password> [username]
 
-It logs in the same way DS1 Router Lock does and prints the LTE status, the
-serving cells and the band lock objects. IMEI, IMSI, ICCID, phone numbers and
-PIN/PUK fields are left out, so the output can be pasted into an issue.
+Read-only probe: logs in once using TPLinkEXClient (HTTPS first) and reads
+DEV2_LTE_* objects with attrs=[] (full-object reads) plus local projection.
+Sensitive subscriber, credential, cell-ID, and SMS fields are omitted/redacted.
 """
 
+from base64 import b64decode
+import re
 import sys
 
 try:
@@ -14,101 +16,220 @@ try:
 except ImportError:
     sys.exit('Install the TP-Link library first: py -m pip install tplinkrouterc6u')
 
-EX_CLIENTS = [(name, getattr(tplinkrouterc6u, name))
-              for name in ('TPLinkEXClientGCMOAEP', 'TPLinkEXClientGCM', 'TPLinkEXClient')
-              if hasattr(tplinkrouterc6u, name)]
+# Prefer TPLinkEXClient (CBC, verified on NX600) before GCM variants
+EX_CLIENTS = [
+    (name, getattr(tplinkrouterc6u, name))
+    for name in ('TPLinkEXClient', 'TPLinkEXClientGCM', 'TPLinkEXClientGCMOAEP')
+    if hasattr(tplinkrouterc6u, name)
+]
 
-OIDS = ('WAN_LTE_LINK_CFG', 'WAN_LTE_INTF_CFG', 'WAN_LTE_BAND_CFG', 'LTE_NET_STATUS', 'LTE_SERVING_CELL_INFO')
-STACKS = ('2,1,0,0,0,0', '2,0,0,0,0,0', '1,1,0,0,0,0', '1,0,0,0,0,0', '0,0,0,0,0,0')
-PRIVATE = ('imei', 'imsi', 'iccid', 'msisdn', 'pin', 'puk', 'passwd', 'password')
+LTE_STACK = '1,0,0,0,0,0'
+PSTACK = '0,0,0,0,0,0'
+LIST_STACK = '0,0,0,0,0,0'
+
+CREDENTIAL_ERROR_CODES = ('71233', '71235')
+
+# Explicit allowlist of non-sensitive diagnostic fields projected locally
+SAFE_FIELDS = frozenset({
+    '__stack', 'enable', 'connectStatus', 'networkType', 'roamingStatus', 'simStatus',
+    'dataSwitch', 'smsUnreadCount', 'sigLevel', 'rfInfoRsrp', 'rfInfoRsrq', 'rfInfoSnr',
+    'totalStatistics', 'curRxSpeed', 'curTxSpeed',
+    'cellConnectionStatus', 'band', 'ARFCN', 'PCI', 'RSRP', 'RSRQ', 'SNR',
+    'SSRSRP', 'SSRSRQ', 'SSSINR', 'TAC', 'downBandWidth', 'upBandWidth',
+    'downFreq', 'upFreq', 'signalStrength', 'downlinkModType', 'uplinkModType',
+    'CQI', 'RI', 'PMI', 'downMCS', 'upMCS', 'numRbs', 'tbSize', 'txPowerPUCCH',
+    'selectedMode', 'selectedBand', 'bandList', 'status', 'failCode', 'action',
+    'networkPreferredModeSelected', 'networkPreferredModeOptionList',
+    'dataSwitchStatusBackup', 'antennaType', 'profileAction', 'roamingEnabled', 'NATEnabled',
+    # Dataclass attributes from get_lte_status / get_lte_serving_cells
+    'rsrp', 'rsrq', 'snr', 'network_type', 'network_type_info', 'sim_status',
+    'arfcn', 'downlink_frequency', 'downlink_bandwidth', 'pci', 'signal_strength',
+    'cell_connection_status',
+})
+
+DEV2_GET_OIDS = (
+    'DEV2_LTE_LINK_CFG',
+    'DEV2_XTP_LTE_INTF_CFG',
+    'DEV2_LTE_NET_STATUS',
+    'DEV2_LTE_PROF_STAT',
+    'DEV2_LTE_BAND_SEARCH',
+    'DEV2_LTE_WAN_CFG',
+)
 
 
-def safe(data):
+def project_safe(data):
+    """Project only allowlisted diagnostic keys and summarize omitted key count."""
     if not isinstance(data, dict):
         return data
-    return {k: v for k, v in data.items() if not any(p in str(k).lower() for p in PRIVATE)}
+    out = {}
+    omitted = 0
+    for k, v in data.items():
+        if k in SAFE_FIELDS:
+            out[k] = v
+        else:
+            omitted += 1
+    if omitted:
+        out['_omitted_fields'] = omitted
+    return out
 
 
-def login(ip, password):
+def _is_credential_error(err):
+    text = str(err)
+    return any(code in text for code in CREDENTIAL_ERROR_CODES)
+
+
+def _extract_errorcode(raw):
+    if raw is None:
+        return None
+    if isinstance(raw, dict):
+        for key in ('errorcode', 'ret'):
+            val = raw.get(key)
+            if val is not None and str(val).strip() not in ('', '0'):
+                return str(val).strip()
+        return None
+    text = str(raw)
+    m = re.search(r'"?(?:errorcode|ret)"?\s*[:=]\s*"?(-?\d+)"?', text, re.IGNORECASE)
+    if m and m.group(1) != '0':
+        return m.group(1)
+    return None
+
+
+def _normalize_items(values):
+    if not values:
+        return []
+    if isinstance(values, dict):
+        if all(str(k).isdigit() for k in values) and any(isinstance(v, dict) for v in values.values()):
+            return [v for v in values.values() if isinstance(v, dict)]
+        return [values]
+    if isinstance(values, list):
+        out = []
+        for item in values:
+            if isinstance(item, dict):
+                out.append(item)
+            elif isinstance(item, list):
+                out.extend(sub for sub in item if isinstance(sub, dict))
+        return out
+    return []
+
+
+def _harden_router_encryption(router):
+    enc = getattr(router, '_encryption', None)
+    if enc is None or getattr(enc, '_ds1_utf8_hardened', False):
+        return
+    orig_decrypt = getattr(enc, 'aes_decrypt', None)
+    if not callable(orig_decrypt):
+        return
+
+    def _safe_aes_decrypt(data):
+        try:
+            return orig_decrypt(data)
+        except UnicodeDecodeError:
+            make_cipher = getattr(enc, '_make_aes_cipher', None)
+            if not callable(make_cipher):
+                raise
+            if getattr(enc, 'AES_IV_LEN', 16) == 12:
+                tag = b64decode(data[-24:])
+                raw = b64decode(data[:-24])
+                plaintext = make_cipher().decrypt_and_verify(raw, tag)
+            else:
+                from Crypto.Util.Padding import unpad
+                raw = b64decode(data)
+                decrypted = make_cipher().decrypt(raw)
+                try:
+                    plaintext = unpad(decrypted, 16, 'pkcs7')
+                except ValueError:
+                    plaintext = decrypted.rstrip(b'\x00')
+            return plaintext.decode('utf-8', errors='ignore')
+
+    enc.aes_decrypt = _safe_aes_decrypt
+    enc._ds1_utf8_hardened = True
+
+
+def login(ip, password, preferred_user='user'):
+    host = ip.strip().replace('http://', '').replace('https://', '').strip('/')
+    users = [preferred_user] + (['admin'] if preferred_user == 'user' else ['user'])
     last = None
     for scheme in ('https', 'http'):
+        url = f'{scheme}://{host}'
         for label, cls in EX_CLIENTS:
-            for user in ('admin', 'user'):
+            cred_err = None
+            for user in users:
                 try:
-                    router = cls(f'{scheme}://{ip}', password, username=user, verify_ssl=False, timeout=12)
+                    router = cls(url, password, username=user, verify_ssl=False, timeout=12)
+                    _harden_router_encryption(router)
                     router.authorize()
-                    print(f'Logged in with {label} ({scheme}://{ip}, user={user})\n')
+                    print(f'Logged in with {label} ({url}, user={user})\n')
                     return router
                 except Exception as e:
                     last = f'{label}/{scheme}/{user}: {e}'
+                    if _is_credential_error(e):
+                        cred_err = last
+                        if '71235' in str(e):
+                            break
+                        continue
+                    break
+            if cred_err is not None:
+                sys.exit(f'Authentication rejected (stopped to avoid lockout): {cred_err}')
     sys.exit(f'Login failed. Last error: {last}')
 
 
-def dump_oid(router, act, oid):
-    """Try GL first, then GET on the usual stacks. Returns True if anything came back."""
-    for mode_name in ('GL', 'GET'):
-        mode = getattr(act, mode_name, None)
-        if mode is None:
-            continue
-        for stack in (('0,0,0,0,0,0',) if mode_name == 'GL' else STACKS):
-            try:
-                _, values = router.req_act([act(mode, oid, stack, '0,0,0,0,0,0', [])])
-            except Exception as e:
-                if '406' not in str(e) and 'DOCTYPE' not in str(e):
-                    print(f'   {oid} [{mode_name} @ {stack}] error: {str(e)[:80]}')
-                continue
-            if values and '<html' not in str(values).lower():
-                print(f'\n### {oid} [{mode_name} @ {stack}]')
-                for item in values if isinstance(values, list) else [values]:
-                    print('   ', safe(item))
-                return True
-    return False
+def dump_full_oid(router, act_cls, op, oid, stack):
+    try:
+        raw, values = router.req_act([act_cls(op, oid, stack, PSTACK, [])])
+    except Exception as e:
+        print(f'   {oid} [{stack}] error: {e}')
+        return
+    err_code = _extract_errorcode(raw)
+    items = _normalize_items(values)
+    if err_code:
+        print(f'   {oid} [{stack}] errorcode={err_code}')
+        return
+    if not items:
+        print(f'   {oid} [{stack}] no data returned')
+        return
+    print(f'\n### {oid} [{stack}] ({len(items)} item(s))')
+    for item in items:
+        print('  ', project_safe(item))
 
 
 def main():
     if len(sys.argv) < 3:
-        sys.exit('Usage: py tools/tplink_probe.py <router IP> <password>')
-    router = login(sys.argv[1].strip(), sys.argv[2])
-    act = getattr(router, 'ActItem', None)
-
-    print('=' * 70)
-    print('get_lte_status:')
+        sys.exit('Usage: py tools/tplink_probe.py <router IP> <password> [username]')
+    preferred_user = sys.argv[3].strip() if len(sys.argv) >= 4 else 'user'
+    router = login(sys.argv[1], sys.argv[2], preferred_user=preferred_user)
     try:
-        print('  ', safe(vars(router.get_lte_status())))
-    except Exception as e:
-        print('   error:', e)
-    print('get_lte_serving_cells:')
-    try:
-        for cell in router.get_lte_serving_cells() or []:
-            print('  ', safe(vars(cell)))
-    except Exception as e:
-        print('   error:', e)
+        act_cls = getattr(router, 'ActItem', None) or getattr(type(router), 'ActItem', None)
 
-    if not act or not hasattr(router, 'req_act'):
-        print('\nThis client has no req_act/ActItem, so the band lock objects cannot be read.')
-        return
-
-    print('\n' + '=' * 70)
-    for oid, attrs in (('DEV2_LTE_BAND_SEARCH', ['selectedMode', 'selectedBand', 'bandList', 'status']),
-                       ('DEV2_LTE_WAN_CFG', ['networkPreferredModeSelected'])):
-        print(f'{oid}:')
+        print('=' * 70)
+        print('Library helpers (sanitized):')
+        print('get_lte_status:')
         try:
-            _, values = router.req_act([act(act.GET, oid, '1,0,0,0,0,0', attrs=attrs)])
-            print('   ', values)
+            print('  ', project_safe(vars(router.get_lte_status())))
+        except Exception as e:
+            print('   error:', e)
+        print('get_lte_serving_cells:')
+        try:
+            for cell in router.get_lte_serving_cells() or []:
+                print('  ', project_safe(vars(cell)))
         except Exception as e:
             print('   error:', e)
 
-    print('\n' + '=' * 70)
-    print('Other LTE objects:')
-    for oid in OIDS:
-        if not dump_oid(router, act, oid):
-            print(f'   {oid}: no data on this model')
+        if not act_cls or not hasattr(router, 'req_act'):
+            print('\nThis client has no ActItem/req_act; DEV2 full-object reads skipped.')
+            return
 
-    try:
-        router.logout()
-    except Exception:
-        pass
-    print('\nDone. Copy everything above into your issue.')
+        print('\n' + '=' * 70)
+        print('DEV2_LTE_* full-object reads (attrs=[]):')
+        for oid in DEV2_GET_OIDS:
+            dump_full_oid(router, act_cls, act_cls.GET, oid, LTE_STACK)
+
+        dump_full_oid(router, act_cls, act_cls.GL, 'DEV2_LTE_SERVING_CELL_INFO', LIST_STACK)
+    finally:
+        try:
+            router.logout()
+        except Exception:
+            pass
+    print('\nDone. Review the output above before posting it to an issue.')
 
 
 if __name__ == '__main__':

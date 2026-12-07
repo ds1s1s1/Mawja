@@ -2,6 +2,7 @@
 
 STRINGS = {
     # Top bar and profiles
+    'Mawja': 'موجة (Mawja)',
     'Name for this router profile:': 'أدخل اسماً لحفظ إعدادات هذا الراوتر:',
     'Save router profile': 'حفظ بروفايل راوتر',
     'Profile saved: {name}': 'تم حفظ البروفايل بنجاح: {name}',
@@ -16,9 +17,20 @@ STRINGS = {
     'Paste': 'لصق',
     'Connect': 'اتصال بالراوتر',
     'Reboot': 'إعادة تشغيل',
-    'Not connected ●': 'غير متصل ●',
-    'Connected ●': 'متصل بنجاح ●',
-    'Connection failed ●': 'فشل الاتصال ●',
+    'Connected': 'متصل بنجاح',
+    'Connection failed': 'فشل الاتصال',
+    'Working...': 'جاري التنفيذ...',
+    'Scanning {target} bands...': 'جاري مسح ترددات {target}...',
+    'Testing CA...': 'جاري فحص الدمج...',
+    'Applying fix...': 'جاري تطبيق الحل...',
+    'Running speed test...': 'جاري قياس السرعة...',
+    'Testing bufferbloat...': 'جاري فحص ثبات الضغط...',
+    'Hunting gateway...': 'جاري صيد البوابة...',
+    'Reconnecting...': 'جاري تجديد الاتصال...',
+    'Locking bands...': 'جاري قفل الترددات...',
+    'Scanning towers...': 'جاري مسح الأبراج...',
+    'Benchmarking ping...': 'جاري قياس البينق...',
+    'Benchmarking speed...': 'جاري قياس السرعات...',
 
     # Status cards
     'Active bands and CA': 'الترددات النشطة وحالة الدمج',
@@ -58,8 +70,8 @@ STRINGS = {
     'Clear log': 'مسح السجل',
     'Ready ({version}). Pick your router model, type its password and press Connect.':
         'النظام جاهز ({version}) — اختر موديل الراوتر واكتب كلمة المرور ثم اضغط "اتصال بالراوتر".',
-    'Note: DS1 Router Lock has only been tested on Saudi networks. Band presets and results may differ with other carriers.':
-        'ملاحظة: تمت تجربة DS1 Router Lock على الشبكات السعودية فقط، وقد تختلف التوليفات الجاهزة والنتائج مع المشغّلين الآخرين.',
+    'Note: Mawja has only been tested on Saudi networks. Band presets and results may differ with other carriers.':
+        'ملاحظة: تمت تجربة موجة (Mawja) على الشبكات السعودية فقط، وقد تختلف التوليفات الجاهزة والنتائج مع المشغّلين الآخرين.',
     'Password pasted.': 'تم لصق كلمة المرور في الخانة بنجاح.',
 
     # Bands tab
@@ -79,6 +91,16 @@ STRINGS = {
     'Checks whether your line really gets CA and locks the best band of each generation':
         'يفحص هل يمدي دمج حقيقي على خطك ويقفل أفضل تردد لكل جيل',
     'The CA test only works with TP-Link routers for now.': 'فاحص الدمج متاح حالياً لراوترات TP-Link فقط.',
+    'Native 4G band scan': 'مسح ترددات 4G من الراوتر',
+    'Native 5G band scan': 'مسح ترددات 5G من الراوتر',
+    'Native router band scan is only supported on TP-Link NX600 routers.':
+        'مسح الترددات الأصلي من الراوتر مدعوم لراوترات TP-Link NX600 فقط.',
+    'Starting native {target} band scan on the router...': 'جاري بدء مسح ترددات {target} من الراوتر...',
+    'Native {target} band scan found {count} band(s): {bands}':
+        'عثر مسح {target} على {count} تردد(ات): {bands}',
+    'Native {target} band scan returned no bands.': 'لم يُرجع مسح ترددات {target} أي ترددات.',
+    'Native band scan failed: {error}': 'فشل مسح الترددات من الراوتر: {error}',
+    'current ISP': 'المشغّل الحالي',
     'Starting the CA test: reading the bands your carrier offers...':
         'بدء فحص الدمج الحقيقي — قراءة الباندات المتاحة لمشغّلك...',
     'Could not find any available 4G bands. Try again.': 'تعذّر تحديد باندات 4G متاحة. أعد المحاولة.',
@@ -139,9 +161,9 @@ STRINGS = {
     'Enter the PCI and EARFCN first, or press "Use current cell".': 'أدخل رقم الخلية والقناة أولاً أو اضغط "سحب السكتور الحالي".',
     'Cell lock settings sent to the ZTE router.': 'تم تطبيق إعدادات السكتور على راوتر ZTE بنجاح.',
     'Cell lock command sent through {endpoint}.': 'تم إرسال أمر قفل السكتور عبر {endpoint}.',
-    "Could not lock the cell. Your carrier's firmware may have this feature turned off (cell_lock_support_enable=0).":
-        'تعذّر قفل السكتور — قد تكون الميزة معطّلة في فيرموير المشغّل (cell_lock_support_enable=0).',
     'Cell lock error: {error}': 'خطأ أثناء قفل السكتور: {error}',
+    'Cell lock is disabled on TP-Link NX600 firmware (INCLUDE_LTE_CELL_LOCK=0) and is not supported.':
+        'قفل السكتور معطّل في فيرموير TP-Link NX600 (INCLUDE_LTE_CELL_LOCK=0) وغير مدعوم.',
     'Starting the tower scan (distance and congestion per band)...':
         'بدء مسح رادار الأبراج لفحص المسافة ونسبة ازدحام المشتركين لكل تردد...',
     'Testing {band}...': 'اختبار {band}...',
@@ -203,6 +225,9 @@ STRINGS = {
     'Turn off': 'إيقاف',
     'Apply DNS and tune TCP for gaming': 'تطبيق السيرفر المختار وتنشيط حزم الشبكة للألعاب',
     'Gaming port settings updated on the router.': 'تم تحديث إعدادات منافذ الألعاب داخل الراوتر بنجاح.',
+    'Gaming port result — DMZ: {dmz} | UPnP: {upnp}': 'نتيجة منافذ الألعاب — DMZ: {dmz} | UPnP: {upnp}',
+    'DMZ and UPnP writes are not supported on TP-Link yet (unverified firmware schema).':
+        'تعديل DMZ و UPnP غير مدعوم على TP-Link حالياً (بنية الفيرموير غير موثقة بعد).',
     'DNS and network settings applied.': 'تم تطبيق إعدادات السيرفر وتحسين حزم الشبكة للألعاب بنجاح.',
     "Windows didn't accept the DNS change. Run the app as administrator, or set the DNS in your network adapter settings.":
         'لم يقبل ويندوز تغيير الـ DNS. شغّل البرنامج كمسؤول، أو غيّر الـ DNS من إعدادات كرت الشبكة.',
@@ -222,6 +247,11 @@ STRINGS = {
     'Message sent.': 'تم إرسال الرسالة النصية بنجاح.',
     'Could not send the message: {error}': 'فشل إرسال الرسالة: {error}',
     'No SIM card': 'لا توجد شريحة',
+    'SIM card error': 'خطأ في الشريحة',
+    'SIM locked': 'الشريحة مقفلة',
+    'SIM permanently locked': 'الشريحة مقفلة نهائياً',
+    'SIM PIN/PUK changes are not supported on TP-Link yet (read-only SIM status only).':
+        'تعديل PIN/PUK غير مدعوم على TP-Link حالياً (قراءة حالة الشريحة فقط).',
     'Checking...': 'جاري الفحص...',
     'SIM ready ✓': 'الشريحة جاهزة ومفتوحة ✓',
     'PIN disabled (ready)': 'PIN معطّل (جاهزة)',
@@ -273,6 +303,15 @@ STRINGS = {
     'Help and feedback': 'تواصل مع المطور والدعم الفني',
     'Project page on GitHub': 'صفحة المشروع على قيت هب',
     'Copy diagnostics and report a problem': 'نسخ تقرير التشخيص والإبلاغ عن مشكلة',
+    'Send diagnostic report': 'إرسال تقرير التشخيص',
+    'Send anonymous crash reports (opt-in)': 'إرسال تقارير الأعطال المجهولة (اختياري)',
+    'Anonymous crash reporting enabled (opt-in).': 'تم تفعيل إرسال تقارير الأعطال المجهولة (اختياري).',
+    'Anonymous crash reporting disabled.': 'تم إيقاف إرسال تقارير الأعطال المجهولة.',
+    'Sending diagnostic report...': 'جاري إرسال تقرير التشخيص...',
+    'Diagnostic report sent (fingerprint: {fp}).': 'تم إرسال تقرير التشخيص (البصمة: {fp}).',
+    'Telemetry endpoint is not configured yet. Use "Copy diagnostics" or set DS1_TELEMETRY_URL.':
+        'عنوان استقبال التشخيص غير مضبوط بعد. استخدم "نسخ تقرير التشخيص" أو اضبط DS1_TELEMETRY_URL.',
+    'Could not send the diagnostic report ({status}).': 'تعذر إرسال تقرير التشخيص ({status}).',
     'Only tested on Saudi networks. The band presets may not suit other carriers.':
         'تمت التجربة على الشبكات السعودية فقط، وقد لا تناسب التوليفات الجاهزة المشغّلين الآخرين.',
     'The router isn\'t connected yet.\n\n1. Pick your router model from the list at the top\n2. Type the router\'s admin password\n3. Press Connect, then come back and press "Check my connection"':
@@ -311,9 +350,6 @@ STRINGS = {
         'تنبيه: خانة كلمة المرور فارغة! اكتب كلمة المرور أو اضغط زر "لصق" أولاً.',
     'Connecting to {model} ({ip})...': 'جاري الاتصال بـ {model} ({ip})...',
     'Connected to {model}.': 'تم الاتصال براوتر {model} وقراءة البيانات بنجاح.',
-    'Login failed. Check the password and close the router page in your browser.':
-        'فشل تسجيل الدخول — تأكد من كلمة المرور وإغلاق صفحة الراوتر في المتصفح.',
-    'The router rejected the session.': 'الراوتر رفض الجلسة.',
     'Connected. Settings saved to the profile.': 'تم الاتصال بالراوتر بنجاح وحفظ الإعدادات في البروفايل.',
     'Connection error: {error}': 'خطأ في الاتصال: {error}',
     'Reconnecting to the tower to refresh the route...': 'جاري تجديد جلسة البرج لتحديث المسار والسرعة...',
@@ -330,13 +366,20 @@ STRINGS = {
         'مكتبة TP-Link غير مثبتة! نفّذ: py -m pip install tplinkrouterc6u',
     'Connected to the TP-Link router via {client} ({url}, user={user})':
         'تم الاتصال براوتر TP-Link عبر {client} ({url}, user={user})',
-    'Connected to the TP-Link router via auto-detection ({url})': 'تم الاتصال براوتر TP-Link عبر الكشف التلقائي ({url})',
     'Could not log in to the TP-Link router ({url}): {error}': 'تعذر تفويض الدخول لراوتر TP-Link ({url}): {error}',
+    'TP-Link authentication rejected ({error}). Stopped retrying to avoid admin lockout.':
+        'تم رفض المصادقة في TP-Link ({error}). تم إيقاف المحاولات لمنع حظر الحساب.',
     'Band lock is not available: this client has no req_act/ActItem.': 'قفل الباند غير متاح: الصنف الحالي لا يوفّر req_act/ActItem.',
-    'Network mode note: {error}': 'ملاحظة ضبط وضع الشبكة: {error}',
     'Band lock applied, mode: {mode} | bands: [{bands}]': 'تم تطبيق قفل الباند — الوضع: {mode} | الباندات: [{bands}]',
     'auto': 'تلقائي',
     'Band lock through DEV2_LTE_BAND_SEARCH failed: {error}': 'فشل قفل الباند عبر DEV2_LTE_BAND_SEARCH: {error}',
     'Could not read the available bands: {error}': 'تعذّر قراءة الباندات المتاحة: {error}',
+    'Warning: locking 5G bands without a 4G anchor in {mode} mode may break 5G NSA service.':
+        'تحذير: قفل ترددات 5G بدون تردد 4G أساسي في وضع {mode} قد يوقف خدمة 5G NSA.',
+    'TP-Link NX600 only supports Internal or External antenna modes (Auto/MIX is not supported).':
+        'يدعم TP-Link NX600 الأنتينا الداخلية أو الخارجية فقط (الوضع التلقائي/المدمج غير مدعوم).',
+    'Antenna mode applied ({mode}).': 'تم تطبيق وضع الأنتينا ({mode}).',
+    'WAN reattach did not report a connected state before timeout.':
+        'لم تُبلّغ إعادة الاتصال عن حالة اتصال نشطة قبل انتهاء المهلة.',
     'ZTE login failed. Check the password.': 'فشل تسجيل دخول ZTE! تأكد من كلمة المرور.',
 }

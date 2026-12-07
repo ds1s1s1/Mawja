@@ -1,4 +1,4 @@
-customtkinter>=5.2
+pywebview>=5.0
 huawei-lte-api>=1.7
 tplinkrouterc6u>=5.0
 speedtest-cli>=2.1

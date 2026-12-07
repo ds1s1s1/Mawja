@@ -1,56 +1,477 @@
-"""TP-Link 4G/5G routers (Archer NX/MR series, Deco X50-5G) via tplinkrouterc6u."""
+"""TP-Link 4G/5G routers (Archer NX600 / EX series) via tplinkrouterc6u."""
 
+from base64 import b64decode
+import http.client
+import json
 import re
-import sys
 import threading
 import time
+
+try:
+    import requests as _requests
+except ImportError:
+    _requests = None
+
+try:
+    import urllib3 as _urllib3
+except ImportError:
+    _urllib3 = None
 
 from ..i18n import tr
 from ..signal_utils import hex_to_band_numbers
 
 try:
     import tplinkrouterc6u
-    from tplinkrouterc6u import TplinkRouterProvider
     TPLINK_AVAILABLE = True
 except ImportError:
     tplinkrouterc6u = None
-    TplinkRouterProvider = None
     TPLINK_AVAILABLE = False
+
+LTE_STACK = '1,0,0,0,0,0'
+PSTACK = '0,0,0,0,0,0'
+LIST_STACK = '0,0,0,0,0,0'
+
+SENTINEL_MISSING = 268435455  # 0x0FFFFFFF reported by firmware when an integer field is absent
+
+CANONICAL_NETWORK_MODES = (
+    '5G/4G',
+    '5G Preferred',
+    '5G Only',
+    '4G Preferred',
+    '4G Only',
+    '3G Only',
+)
+
+APP_CODE_TO_NETWORK_MODE = {
+    '00': '5G/4G',
+    '03': '4G Only',
+    '08': '5G Only',
+}
+
+NETWORK_TYPE_MAP = {
+    0: 'No Service',
+    1: 'GSM',
+    2: 'WCDMA',
+    3: '4G LTE',
+    4: 'TD-SCDMA',
+    5: 'CDMA 1x',
+    6: 'CDMA 1x Ev-Do',
+    7: '4G+ LTE',
+    8: '5G NR',
+}
+
+# Verified NX600 simStatusArray_str values (0..7 only)
+NX600_SIM_STATUS_MAP = {
+    '0': 'No SIM card detected or SIM card error.',
+    '1': 'No SIM card detected.',
+    '2': 'SIM card error.',
+    '3': 'SIM card prepared.',
+    '4': 'SIM locked.',
+    '5': 'SIM unlocked. Authentication succeeded.',
+    '6': 'PIN locked.',
+    '7': 'SIM card is locked permanently.',
+}
+
+CREDENTIAL_ERROR_CODES = ('71233', '71235')
+
+ACT_ERROR_CODES = {
+    '71017': 'HTTP_ERR_CGI_INVALID_ANSI',
+    '71233': 'ERR_HTTP_ERR_USER_PWD_NOT_CORRECT',
+    '71234': 'HTTP_ERR_USER_BAD_REQUEST',
+    '71235': 'ERR_HTTP_ERR_USER_PWD_NOT_ALLOWED',
+    '9003': 'CMM_INVALID_ARGUMENTS',
+    '9005': 'CMM_INVALID_PARAM_NAME',
+    '9006': 'CMM_INVALID_PARAM_TYPE',
+    '9007': 'CMM_INVALID_PARAM_VALUE',
+    '9802': 'CMM_INVALID_CONFIG_FILE',
+    '9805': 'CMM_INSTANCE_NOT_FOUND',
+    '9812': 'CMM_REACH_MAX_INSTANCE_NUM',
+}
+
+# Verified NX600 DEV2_LTE_BAND_SEARCH scan enums (advanceLte.htm)
+BAND_SEARCH_ACTIONS = {
+    '4g': '3',  # START_4G
+    '5g': '4',  # START_5G
+}
+
+BAND_SEARCH_STATUS = {
+    '0': 'IDLE',
+    '1': 'SEARCHING',
+    '2': 'SUCC',
+    '3': 'FAIL',
+    '4': 'CANCELLING',
+}
+
+BAND_SEARCH_FAIL_CODES = {
+    '0': 'No error',
+    '1': 'Searching timeout',
+    '2': 'Command request failed',
+    '3': 'Command response failed',
+    '4': 'No valid result',
+    '5': 'Internal error',
+}
+
+# Explicit allowlist for one-time diagnostic logging (never logs credentials,
+# tokens, cookies, IMEI/IMSI/ICCID/MSISDN, cell IDs, or SMS sender/content).
+SAFE_DIAG_FIELDS = frozenset({
+    '__stack', 'enable', 'connectStatus', 'networkType', 'roamingStatus', 'simStatus',
+    'smsUnreadCount', 'sigLevel', 'rfInfoRsrp', 'rfInfoRsrq', 'rfInfoSnr',
+    'totalStatistics', 'curRxSpeed', 'curTxSpeed',
+    'cellConnectionStatus', 'band', 'ARFCN', 'PCI', 'RSRP', 'RSRQ', 'SNR',
+    'SSRSRP', 'SSRSRQ', 'SSSINR', 'TAC', 'downBandWidth', 'upBandWidth',
+    'downFreq', 'upFreq', 'signalStrength',
+    'RI', 'PMI', 'CQI', 'downMCS', 'upMCS', 'numRbs', 'tbSize',
+    'downlinkModType', 'uplinkModType', 'txPowerPUCCH',
+    'selectedMode', 'selectedBand', 'supportModeList', 'status', 'failCode',
+    'networkPreferredModeSelected', 'networkPreferredModeOptionList',
+    'antennaType', 'dataSwitchStatusBackup', 'dataSwitch',
+})
+
+_EMPTY_STRS = ('', '--', 'None', 'none', 'null')
+
+
+class TPLinkError(Exception):
+    """Base error for TP-Link controller operations."""
+
+
+class TPLinkAuthError(TPLinkError):
+    """Credential or authentication rejection; must not trigger broad retries."""
+
+
+class TPLinkSessionExpiredError(TPLinkError):
+    """Session expired or unauthenticated response (HTTP 401/403 or login HTML)."""
+
+
+class TPLinkActError(TPLinkError):
+    """Non-zero act errorcode/ret or missing expected data from req_act."""
+
+    def __init__(self, message, code=None, oid=''):
+        super().__init__(message)
+        self.code = str(code) if code is not None else None
+        self.oid = oid
 
 
 def _load_ex_clients():
-    """Newer firmwares (GDPR/HTTPS) need one of the EX clients. They differ in
-    encryption and user name, and get_client() picks the wrong class
-    (C3200/MRClient) on STC firmware, so we try them ourselves."""
+    """Prefer TPLinkEXClient (AES-CBC, verified on NX600) before GCM variants."""
     if tplinkrouterc6u is None:
         return []
-    names = ('TPLinkEXClientGCMOAEP', 'TPLinkEXClientGCM', 'TPLinkEXClient')
+    names = ('TPLinkEXClient', 'TPLinkEXClientGCM', 'TPLinkEXClientGCMOAEP')
     return [(name, getattr(tplinkrouterc6u, name)) for name in names if hasattr(tplinkrouterc6u, name)]
 
 
 EX_CLIENTS = _load_ex_clients()
 
-# Field names that may hold private data; never written to the log
-_PRIVATE_KEYS = ('imei', 'imsi', 'iccid', 'msisdn', 'pin', 'puk', 'passwd')
 
-_EMPTY = (None, '', '--', '0', 0)
+def format_ex_attr(key, value):
+    """Serialize a key/value pair as a safe EX JSON object member."""
+    return f'{json.dumps(str(key))}:{json.dumps(str(value))}'
 
 
-def _filled(value):
-    return value not in _EMPTY
+def format_ex_attrs(pairs):
+    """Serialize a dict or sequence of (key, value) pairs into EX req_act attrs."""
+    items = pairs.items() if isinstance(pairs, dict) else pairs
+    return [format_ex_attr(k, v) for k, v in items]
+
+
+def normalize_act_values(values):
+    """Unwrap EX req_act slots across [dict], [[dict, dict]], [None], and {0: dict}."""
+    if not values:
+        return []
+    if isinstance(values, dict):
+        if all(str(k).isdigit() for k in values.keys()) and any(isinstance(v, dict) for v in values.values()):
+            return [v for v in values.values() if isinstance(v, dict)]
+        return [values]
+    if isinstance(values, (list, tuple)):
+        out = []
+        for item in values:
+            if item is None:
+                continue
+            if isinstance(item, dict):
+                out.extend(normalize_act_values(item))
+            elif isinstance(item, (list, tuple)):
+                out.extend(normalize_act_values(item))
+        return out
+    return []
+
+
+def project_safe_diag(data):
+    """Return only allowlisted non-sensitive diagnostic fields from a dict."""
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if k in SAFE_DIAG_FIELDS}
+
+
+def _clean_numeric(value):
+    """Return float for valid telemetry numbers, or None for missing / 268435455 sentinel."""
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s or s in _EMPTY_STRS:
+        return None
+    s = re.sub(r'(?:dBm|dB)$', '', s, flags=re.IGNORECASE).strip()
+    if not s:
+        return None
+    try:
+        num = float(s)
+    except ValueError:
+        return None
+    if int(num) == SENTINEL_MISSING and num == int(num):
+        return None
+    return num
+
+
+def _clean_int_str(value):
+    """Return stringified integer if present and not the 268435455 sentinel, else None."""
+    num = _clean_numeric(value)
+    if num is None:
+        return None
+    return str(int(num)) if num.is_integer() else str(num)
+
+
+def _format_dbm(value):
+    num = _clean_numeric(value)
+    if num is None:
+        return None
+    val = int(num) if num.is_integer() else round(num, 1)
+    return f'{val}dBm'
+
+
+def _format_db(value):
+    num = _clean_numeric(value)
+    if num is None:
+        return None
+    val = int(num) if num.is_integer() else round(num, 1)
+    return f'{val}dB'
+
+
+def _format_scaled_sinr(value):
+    """NX600 reports LTE SNR and NR SSSINR in tenths of a dB (divide by 10)."""
+    num = _clean_numeric(value)
+    if num is None:
+        return None
+    scaled = round(num / 10.0, 1)
+    val = int(scaled) if scaled.is_integer() else scaled
+    return f'{val}dB'
+
+
+def _scale_div(value, divisor):
+    """Divide valid telemetry numeric field by divisor, filtering 268435455 sentinel."""
+    num = _clean_numeric(value)
+    if num is None:
+        return None
+    scaled = round(num / divisor, 1)
+    return int(scaled) if scaled.is_integer() else scaled
+
+
+def _scale_mul(value, factor):
+    """Multiply valid telemetry numeric field by factor, filtering 268435455 sentinel."""
+    num = _clean_numeric(value)
+    if num is None:
+        return None
+    scaled = num * factor
+    return int(scaled) if float(scaled).is_integer() else round(scaled, 1)
+
+
+def _clean_str(value):
+    """Return non-empty raw string if not a missing/sentinel marker, else None."""
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s or s in _EMPTY_STRS or s == str(SENTINEL_MISSING):
+        return None
+    return s
+
+
+def parse_band_list(raw_band_list):
+    """Parse DEV2_LTE_BAND_SEARCH.bandList ('band,operator,PLMN,currentFlag;...').
+
+    Preserves raw band tokens and exposes current_isp separately without treating
+    currentFlag as a generic allowed bit.
+    """
+    entries = []
+    for item in str(raw_band_list or '').split(';'):
+        item = item.strip()
+        if not item:
+            continue
+        fields = [f.strip() for f in item.split(',')]
+        band = fields[0] if fields else ''
+        if not band:
+            continue
+        upper = band.upper()
+        rat = '5G' if upper.startswith('N') else ('4G' if upper.startswith('B') else '')
+        entries.append({
+            'band': band,
+            'rat': rat,
+            'operator': fields[1] if len(fields) >= 2 else '',
+            'plmn': fields[2] if len(fields) >= 3 else '',
+            'current_isp': len(fields) >= 4 and fields[3] == '1',
+        })
+    return entries
+
+
+def _is_credential_error(err):
+    text = str(err)
+    low = text.lower()
+    if any(code in text for code in CREDENTIAL_ERROR_CODES):
+        return True
+    return ('wrong user or password' in low
+            or 'user_pwd_not_correct' in low
+            or 'user_pwd_not_allowed' in low)
+
+
+def _is_session_expired_raw(raw):
+    if raw is None or isinstance(raw, dict):
+        return False
+    low = str(raw).lower()
+    return ('<!doctype html' in low or '<html' in low or 'login.htm' in low)
+
+
+def _is_session_expired_error(err):
+    text = str(err)
+    low = text.lower()
+    if _is_session_expired_raw(text):
+        return True
+    if any(tok in low for tok in ('http 401', 'http 403', 'status 401', 'status 403', 'code 401', 'code 403')):
+        return True
+    return bool(re.search(r'\b(401|403)\b', text)) and ('http' in low or 'unauth' in low or 'forbid' in low or 'response' in low)
+
+
+def _connection_drop_types():
+    types = [http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError]
+    if _requests is not None:
+        types.append(_requests.exceptions.ConnectionError)
+    if _urllib3 is not None:
+        types.append(_urllib3.exceptions.ProtocolError)
+    return tuple(types)
+
+
+_CONNECTION_DROP_TYPES = _connection_drop_types()
+_CONNECTION_DROP_MARKERS = (
+    'remotedisconnected',
+    'remote end closed connection',
+    'connection aborted',
+    'connection reset by peer',
+    'broken pipe',
+)
+
+
+def _is_connection_drop_error(err):
+    """Detect idle keep-alive socket drops (e.g., RemoteDisconnected after ~5 min)."""
+    seen = set()
+    queue = [err]
+    while queue:
+        cur = queue.pop(0)
+        if cur is None or id(cur) in seen:
+            continue
+        seen.add(id(cur))
+        if isinstance(cur, _CONNECTION_DROP_TYPES):
+            return True
+        low = str(cur).lower()
+        if any(m in low for m in _CONNECTION_DROP_MARKERS):
+            return True
+        if isinstance(cur, BaseException):
+            if cur.__cause__ is not None:
+                queue.append(cur.__cause__)
+            if cur.__context__ is not None:
+                queue.append(cur.__context__)
+            for arg in getattr(cur, 'args', ()):
+                if isinstance(arg, BaseException):
+                    queue.append(arg)
+    return False
+
+
+def _extract_raw_errorcode(raw):
+    """Extract non-zero errorcode/ret from an EX req_act raw response."""
+    if raw is None or raw == '':
+        return None
+    parsed = None
+    if isinstance(raw, dict):
+        parsed = raw
+    elif isinstance(raw, str):
+        stripped = raw.strip()
+        if stripped.startswith('{'):
+            try:
+                parsed = json.loads(stripped)
+            except ValueError:
+                parsed = None
+    if isinstance(parsed, dict):
+        for key in ('errorcode', 'errorCode', 'ret', 'errCode'):
+            val = parsed.get(key)
+            if val is not None and str(val).strip() not in ('', '0'):
+                return str(val).strip()
+        return None
+    m = re.search(r'"?(?:errorcode|ret)"?\s*[:=]\s*"?(-?\d+)"?', str(raw), re.IGNORECASE)
+    if m and m.group(1) != '0':
+        return m.group(1)
+    return None
+
+
+def _resolve_network_mode(mode):
+    s = str(mode).strip()
+    if s in CANONICAL_NETWORK_MODES:
+        return s
+    if s in APP_CODE_TO_NETWORK_MODE:
+        return APP_CODE_TO_NETWORK_MODE[s]
+    raise ValueError(f'Unsupported TP-Link network mode: {mode!r}')
+
+
+def _harden_router_encryption(router):
+    """Wrap tplinkrouterc6u's AES decryption to tolerate non-UTF-8 firmware bytes (e.g. 0xa0).
+
+    EncryptionWrapperMR/MRGCM.aes_decrypt() in tplinkrouterc6u 5.45.0 uses strict
+    UTF-8 decoding, unlike EncryptionWrapper.aes_decrypt() (which uses errors='ignore').
+    """
+    enc = getattr(router, '_encryption', None)
+    if enc is None or getattr(enc, '_ds1_utf8_hardened', False):
+        return
+    orig_decrypt = getattr(enc, 'aes_decrypt', None)
+    if not callable(orig_decrypt):
+        return
+
+    def _safe_aes_decrypt(data):
+        try:
+            return orig_decrypt(data)
+        except UnicodeDecodeError:
+            make_cipher = getattr(enc, '_make_aes_cipher', None)
+            if not callable(make_cipher):
+                raise
+            if getattr(enc, 'AES_IV_LEN', 16) == 12:
+                tag = b64decode(data[-24:])
+                raw = b64decode(data[:-24])
+                plaintext = make_cipher().decrypt_and_verify(raw, tag)
+            else:
+                from Crypto.Util.Padding import unpad
+                raw = b64decode(data)
+                decrypted = make_cipher().decrypt(raw)
+                try:
+                    plaintext = unpad(decrypted, 16, 'pkcs7')
+                except ValueError:
+                    plaintext = decrypted.rstrip(b'\x00')
+            return plaintext.decode('utf-8', errors='ignore')
+
+    enc.aes_decrypt = _safe_aes_decrypt
+    enc._ds1_utf8_hardened = True
 
 
 class TPLinkController:
-    def __init__(self, ip, password, log_callback=None):
+    def __init__(self, ip, password, log_callback=None, *,
+                 username='user', allow_ip_fallback=False,
+                 logout_cooldown=0.45, verify_ssl=False, timeout=12):
         self.ip = ip.strip().replace('http://', '').replace('https://', '').strip('/')
         self.password = password.strip()
+        self.username = username.strip() or 'user'
+        self.allow_ip_fallback = bool(allow_ip_fallback)
+        self.logout_cooldown = max(0.0, float(logout_cooldown))
+        self.verify_ssl = bool(verify_ssl)
+        self.timeout = timeout
         self.host_url = f'https://{self.ip}'
         self.locked_summary = 'Auto All Bands'
         self.log_cb = log_callback
         self._session_lock = threading.Lock()
         self._last_logout_ts = 0.0
         self._first_dump_logged = False
-        # (client class, scheme, user name, ip) of the last login that worked
+        # Reused authorized router client and cached (cls, scheme, username, ip)
+        self._router = None
         self._winning_client = None
 
     def _log(self, msg):
@@ -60,541 +481,778 @@ class TPLinkController:
             except Exception:
                 pass
 
-    def _open_authorized_router(self):
-        if not TPLINK_AVAILABLE:
-            raise Exception(tr('The TP-Link library is not installed. Run: py -m pip install tplinkrouterc6u'))
+    def _ex_clients(self):
+        return EX_CLIENTS if EX_CLIENTS else _load_ex_clients()
 
-        # The router refuses a new login right after a logout
+    def _candidate_usernames(self):
+        alt = 'user' if self.username == 'admin' else 'admin'
+        return (self.username, alt) if self.username in ('admin', 'user') else (self.username,)
+
+    def _apply_logout_cooldown(self):
+        if self.logout_cooldown <= 0 or self._last_logout_ts <= 0:
+            return
         elapsed = time.time() - self._last_logout_ts
-        if elapsed < 0.45:
-            time.sleep(0.45 - elapsed)
+        if elapsed < self.logout_cooldown:
+            time.sleep(self.logout_cooldown - elapsed)
 
-        ips_to_try = [self.ip]
-        for fallback_ip in ('192.168.1.1', '192.168.0.1'):
-            if fallback_ip not in ips_to_try:
-                ips_to_try.append(fallback_ip)
+    def _open_authorized_router(self):
+        if not TPLINK_AVAILABLE and not self._ex_clients():
+            raise TPLinkError(tr('The TP-Link library is not installed. Run: py -m pip install tplinkrouterc6u'))
+
+        self._apply_logout_cooldown()
 
         if self._winning_client:
             cls, scheme, uname, cand_ip = self._winning_client
+            url = f'{scheme}://{cand_ip}'
             try:
-                router = cls(f'{scheme}://{cand_ip}', self.password, username=uname, verify_ssl=False, timeout=12)
+                router = cls(url, self.password, username=uname, verify_ssl=self.verify_ssl, timeout=self.timeout)
+                _harden_router_encryption(router)
                 router.authorize()
                 return router
-            except Exception:
+            except Exception as e:
+                if _is_credential_error(e):
+                    self._log(tr('TP-Link authentication rejected ({error}). Stopped retrying to avoid admin lockout.', error=e))
+                    raise TPLinkAuthError(tr('Could not log in to the TP-Link router ({url}): {error}',
+                                             url=url, error=e)) from e
                 self._winning_client = None
 
-        # NX200/NX600/NX510v want HTTPS and an EX client. Try every
-        # (client, scheme, user, ip) combination, then get_client() as a last resort.
+        ips_to_try = [self.ip]
+        if self.allow_ip_fallback:
+            for fallback_ip in ('192.168.1.1', '192.168.0.1'):
+                if fallback_ip not in ips_to_try:
+                    ips_to_try.append(fallback_ip)
+
+        clients = self._ex_clients()
+        usernames = self._candidate_usernames()
         last_err = None
+
         for candidate_ip in ips_to_try:
             for scheme in ('https', 'http'):
                 url = f'{scheme}://{candidate_ip}'
-                for label, cls in EX_CLIENTS:
-                    for uname in ('admin', 'user'):
+                for label, cls in clients:
+                    cred_err = None
+                    for uname in usernames:
                         try:
-                            router = cls(url, self.password, username=uname, verify_ssl=False, timeout=12)
+                            router = cls(url, self.password, username=uname,
+                                         verify_ssl=self.verify_ssl, timeout=self.timeout)
+                            _harden_router_encryption(router)
                             router.authorize()
                             self._winning_client = (cls, scheme, uname, candidate_ip)
-                            if candidate_ip != self.ip or scheme != 'https':
-                                self.ip = candidate_ip
-                                self.host_url = url
+                            self.ip = candidate_ip
+                            self.host_url = url
                             self._log(tr('Connected to the TP-Link router via {client} ({url}, user={user})',
                                          client=label, url=url, user=uname))
                             return router
                         except Exception as e:
                             last_err = e
-                # May pick MRClient/C3200, which suits some older models
+                            if _is_credential_error(e):
+                                cred_err = e
+                                if '71235' in str(e):
+                                    break
+                                continue
+                            break
+                    if cred_err is not None:
+                        self._log(tr('TP-Link authentication rejected ({error}). Stopped retrying to avoid admin lockout.',
+                                     error=cred_err))
+                        raise TPLinkAuthError(
+                            tr('Could not log in to the TP-Link router ({url}): {error}',
+                               url=url, error=cred_err)
+                        ) from cred_err
+
+        raise TPLinkError(tr('Could not log in to the TP-Link router ({url}): {error}',
+                             url=self.host_url, error=last_err))
+
+    def _ensure_session(self):
+        if self._router is None:
+            self._router = self._open_authorized_router()
+        return self._router
+
+    def _drop_session(self):
+        router = self._router
+        self._router = None
+        if router is not None:
+            try:
+                router.logout()
+            except Exception as e:
+                self._log(f'[TP-Link] logout note: {e}')
+            self._last_logout_ts = time.time()
+
+    def _discard_session(self):
+        """Drop a dead/disconnected client without calling logout() on a broken socket."""
+        router = self._router
+        self._router = None
+        if router is not None:
+            req = getattr(router, 'req', None)
+            if req is not None and hasattr(req, 'close'):
                 try:
-                    router = TplinkRouterProvider.get_client(url, self.password, verify_ssl=False, timeout=12)
-                    router.authorize()
-                    if candidate_ip != self.ip or scheme != 'https':
-                        self.ip = candidate_ip
-                        self.host_url = url
-                    self._log(tr('Connected to the TP-Link router via auto-detection ({url})', url=url))
-                    return router
-                except Exception as e:
-                    last_err = e
-        raise Exception(tr('Could not log in to the TP-Link router ({url}): {error}', url=self.host_url, error=last_err))
+                    req.close()
+                except Exception:
+                    pass
 
-    def _close_router(self, router):
-        try:
-            router.logout()
-        except Exception:
-            pass
-        self._last_logout_ts = time.time()
+    def close(self):
+        """Log out and close the reused router session."""
+        with self._session_lock:
+            self._drop_session()
 
-    def _get_real_act_item_cls(self, router):
-        if hasattr(router, 'ActItem'):
-            return router.ActItem
-        req_fn = getattr(router, 'req_act', None)
-        if req_fn and hasattr(req_fn, '__globals__') and 'ActItem' in req_fn.__globals__:
-            return req_fn.__globals__['ActItem']
-        for mod_name, mod_obj in list(sys.modules.items()):
-            if mod_name.startswith('tplinkrouterc6u') and hasattr(mod_obj, 'ActItem'):
-                return getattr(mod_obj, 'ActItem')
-        return None
-
-    def _normalize_act_values(self, values):
-        if not values:
-            return []
-        if isinstance(values, list):
-            return [v for v in values if isinstance(v, dict)]
-        if isinstance(values, dict):
-            if all(str(k).isdigit() for k in values.keys()) and any(isinstance(v, dict) for v in values.values()):
-                return [v for v in values.values() if isinstance(v, dict)]
-            return [values]
-        return []
-
-    def _query_oid_dump(self, router, ActCls, oid_name,
-                        stacks=('2,1,0,0,0,0', '2,0,0,0,0,0', '1,1,0,0,0,0', '1,0,0,0,0,0', '0,0,0,0,0,0')):
-        """Read every field of an OID. Passing attrs=[] avoids error 9805 on the NX600."""
-        if not ActCls or not hasattr(router, 'req_act'):
-            return []
-        # GL and GS return every instance together with its __stack
-        for act_mode in (ActCls.GL, ActCls.GS):
+    def _with_session(self, func):
+        """Run func(router) under _session_lock, re-authenticating once on expiry or dropped socket."""
+        with self._session_lock:
+            router = self._ensure_session()
             try:
-                _, vals = router.req_act([ActCls(act_mode, oid_name, '0,0,0,0,0,0', '0,0,0,0,0,0', [])])
-                norm = self._normalize_act_values(vals)
-                if norm:
-                    return norm
-            except Exception:
-                pass
-        # Otherwise a plain GET on the usual stacks
-        for st in stacks:
-            try:
-                _, vals = router.req_act([ActCls(ActCls.GET, oid_name, st, '0,0,0,0,0,0', [])])
-                norm = self._normalize_act_values(vals)
-                if norm:
-                    for item in norm:
-                        item.setdefault('__stack', st)
-                    return norm
-            except Exception:
-                pass
-        return []
+                return func(router)
+            except TPLinkSessionExpiredError:
+                self._drop_session()
+                router = self._ensure_session()
+                return func(router)
+            except TPLinkError:
+                raise
+            except Exception as e:
+                if _is_credential_error(e):
+                    raise TPLinkAuthError(str(e)) from e
+                if _is_connection_drop_error(e):
+                    self._log('[TP-Link] Idle session disconnected; re-authenticating once...')
+                    self._discard_session()
+                    router = self._ensure_session()
+                    return func(router)
+                if _is_session_expired_error(e):
+                    self._drop_session()
+                    router = self._ensure_session()
+                    return func(router)
+                raise
 
-    def _format_sinr_val(self, raw_val):
-        if raw_val in (None, '', '--', 'None'):
-            return '--'
+    @staticmethod
+    def _get_real_act_item_cls(router):
+        act_cls = getattr(router, 'ActItem', None) or getattr(type(router), 'ActItem', None)
+        if act_cls is None:
+            raise TPLinkActError(tr('Band lock is not available: this client has no req_act/ActItem.'), code='NO_ACTITEM')
+        return act_cls
+
+    @staticmethod
+    def _normalize_act_values(values):
+        return normalize_act_values(values)
+
+    def _exec_act(self, router, op, oid, stack=LTE_STACK, attrs=None, *, require_data=True):
+        """Execute a single EX ActItem, inspect errorcode/ret, and verify data slot."""
+        act_cls = self._get_real_act_item_cls(router)
+        if not hasattr(router, 'req_act'):
+            raise TPLinkActError(tr('Band lock is not available: this client has no req_act/ActItem.'),
+                                 code='NO_REQ_ACT', oid=oid)
+        attr_list = list(attrs) if attrs is not None else []
         try:
-            f_val = float(str(raw_val).replace('dB', '').strip())
-            # Some firmwares report SINR in tenths of a dB
-            if 45 < abs(f_val) < 500:
-                f_val = round(f_val / 10.0, 1)
+            raw_response, slots = router.req_act([act_cls(op, oid, stack, PSTACK, attr_list)])
+        except Exception as e:
+            if _is_credential_error(e):
+                raise TPLinkAuthError(str(e)) from e
+            if _is_session_expired_error(e):
+                raise TPLinkSessionExpiredError(str(e)) from e
+            raise
+
+        if _is_session_expired_raw(raw_response):
+            raise TPLinkSessionExpiredError(f'Session expired during {oid}')
+
+        err_code = _extract_raw_errorcode(raw_response)
+        if err_code is not None:
+            if err_code in CREDENTIAL_ERROR_CODES:
+                raise TPLinkAuthError(f'{oid} rejected credentials (code {err_code})')
+            label = ACT_ERROR_CODES.get(err_code, 'UNKNOWN_ERROR')
+            raise TPLinkActError(f'{oid} returned errorcode {err_code} ({label})', code=err_code, oid=oid)
+
+        items = normalize_act_values(slots)
+        if require_data and not items:
+            raise TPLinkActError(f'{oid} returned no usable data slot', code='NO_DATA', oid=oid)
+        return raw_response, items
+
+    def _read_optional_full(self, router, op, oid, stack):
+        """Read a full object (attrs=[]); propagate auth/session errors, log act errors."""
+        try:
+            _, items = self._exec_act(router, op, oid, stack, [], require_data=True)
+            return items
+        except (TPLinkAuthError, TPLinkSessionExpiredError):
+            raise
+        except TPLinkActError as e:
+            self._log(f'[TP-Link] {oid} read error: {e}')
+            return []
+
+    def _parse_serving_cells(self, raw_cells):
+        """Parse DEV2_LTE_SERVING_CELL_INFO entries retaining primary (1) and CA SCells (2)."""
+        parsed = []
+        for cell in raw_cells:
+            if not isinstance(cell, dict):
+                continue
+            conn_st = str(cell.get('cellConnectionStatus', '')).strip()
+            if conn_st == '0':
+                continue
+
+            nt_raw = cell.get('networkType')
+            try:
+                nt_int = int(str(nt_raw).strip()) if nt_raw not in (None, '') else None
+            except ValueError:
+                nt_int = None
+            if nt_int == -1:
+                continue
+
+            b_raw = str(cell.get('band') or '').strip()
+            if b_raw in ('0', ''):
+                continue
+            # Verified NX600 enum: 8 = 5G NR; 3 = LTE; 7 = LTE+ (4G+); 4 = TD-SCDMA.
+            is_5g = (nt_int == 8) or b_raw.lower().startswith('n')
+
+            band_num = re.sub(r'\D', '', b_raw) if b_raw not in ('0', '--', 'None', '255', '') else ''
+            if not band_num:
+                continue
+            arfcn = _clean_int_str(cell.get('ARFCN'))
+            pci = _clean_int_str(cell.get('PCI'))
+            cid = _clean_int_str(cell.get('cid'))
+            down_freq = _clean_int_str(cell.get('downFreq'))
+
+            if is_5g:
+                rsrp = _format_dbm(cell.get('SSRSRP'))
+                rsrq = _format_db(cell.get('SSRSRQ'))
+                sinr = _format_scaled_sinr(cell.get('SSSINR'))
             else:
-                f_val = int(f_val) if f_val.is_integer() else round(f_val, 1)
-            return f'{f_val}dB'
-        except ValueError:
-            return f'{raw_val}dB'
+                rsrp = _format_dbm(cell.get('RSRP'))
+                rsrq = _format_db(cell.get('RSRQ'))
+                sinr = _format_scaled_sinr(cell.get('SNR'))
+
+            parsed.append({
+                'nt': nt_int,
+                'is_5g': is_5g,
+                'cell_connection_status': conn_st or '1',
+                'band': int(band_num) if band_num.isdigit() else band_num,
+                'band_label': (f'n{band_num}' if is_5g else f'B{band_num}') if band_num else '',
+                'rsrp': rsrp,
+                'rsrq': rsrq,
+                'sinr': sinr,
+                'pci': pci,
+                'arfcn': arfcn,
+                'down_freq_mhz': down_freq,
+                'up_freq_mhz': _clean_int_str(cell.get('upFreq')),
+                'dl_bw_mhz': _scale_div(cell.get('downBandWidth'), 1000.0),
+                'ul_bw_mhz': _scale_div(cell.get('upBandWidth'), 1000.0),
+                'tx_power_pucch_dbm': _scale_div(cell.get('txPowerPUCCH'), 10.0),
+                'tb_size_bits': _scale_mul(cell.get('tbSize'), 8),
+                'ri': _clean_int_str(cell.get('RI')),
+                'pmi': _clean_int_str(cell.get('PMI')),
+                'cqi': _clean_int_str(cell.get('CQI')),
+                'down_mcs': _clean_int_str(cell.get('downMCS')),
+                'up_mcs': _clean_int_str(cell.get('upMCS')),
+                'num_rbs': _clean_int_str(cell.get('numRbs')),
+                'downlink_mod': _clean_str(cell.get('downlinkModType')),
+                'uplink_mod': _clean_str(cell.get('uplinkModType')),
+                'signal_strength_pct': _scale_mul(cell.get('signalStrength'), 25),
+                'tac': _clean_int_str(cell.get('TAC')),
+                'cid': cid,
+            })
+        return parsed
 
     def get_signal(self):
-        with self._session_lock:
-            router = self._open_authorized_router()
-            ActCls = self._get_real_act_item_cls(router)
+        def _op(router):
+            act_cls = self._get_real_act_item_cls(router)
+            link_list = self._read_optional_full(router, act_cls.GET, 'DEV2_LTE_LINK_CFG', LTE_STACK)
+            intf_list = self._read_optional_full(router, act_cls.GET, 'DEV2_XTP_LTE_INTF_CFG', LTE_STACK)
+            net_list = self._read_optional_full(router, act_cls.GET, 'DEV2_LTE_NET_STATUS', LTE_STACK)
+            prof_list = self._read_optional_full(router, act_cls.GET, 'DEV2_LTE_PROF_STAT', LTE_STACK)
+            raw_cells = self._read_optional_full(router, act_cls.GL, 'DEV2_LTE_SERVING_CELL_INFO', LIST_STACK)
+
+            link = link_list[0] if link_list else {}
+            intf = intf_list[0] if intf_list else {}
+            net = net_list[0] if net_list else {}
+            prof = prof_list[0] if prof_list else {}
+
+            if not self._first_dump_logged:
+                self._first_dump_logged = True
+                for tag, lst in (
+                    ('DEV2_LTE_LINK_CFG', link_list),
+                    ('DEV2_XTP_LTE_INTF_CFG', intf_list),
+                    ('DEV2_LTE_NET_STATUS', net_list),
+                    ('DEV2_LTE_SERVING_CELL_INFO', raw_cells),
+                ):
+                    if lst:
+                        self._log(f'[NX600 Diag] {tag} ({len(lst)}): {project_safe_diag(lst[0])}')
+
+            cells = self._parse_serving_cells(raw_cells)
+
+            active_4g_bands = []
+            active_5g_bands = []
+            primary_b_num = ''
+            cell_id = '--'
+            lte_pci = '--'
+            lte_earfcn = '--'
+            nr_pci = '--'
+            nr_arfcn = '--'
+            rsrp_4g = rsrq_4g = sinr_4g = '--'
+            rsrp_5g = rsrq_5g = sinr_5g = '--'
+
+            for c in cells:
+                if c['is_5g']:
+                    if c['band_label'] and c['band_label'] not in active_5g_bands:
+                        active_5g_bands.append(c['band_label'])
+                    if c['rsrp'] and rsrp_5g == '--':
+                        rsrp_5g = c['rsrp']
+                    if c['rsrq'] and rsrq_5g == '--':
+                        rsrq_5g = c['rsrq']
+                    if c['sinr'] and sinr_5g == '--':
+                        sinr_5g = c['sinr']
+                    if c['pci'] and nr_pci == '--':
+                        nr_pci = c['pci']
+                    if c['arfcn'] and nr_arfcn == '--':
+                        nr_arfcn = c['arfcn']
+                    if c['cid'] and cell_id == '--':
+                        cell_id = c['cid']
+                else:
+                    if c['band_label'] and c['band_label'] not in active_4g_bands:
+                        active_4g_bands.append(c['band_label'])
+                        if not primary_b_num and c['band'] != '':
+                            primary_b_num = str(c['band'])
+                    if c['rsrp'] and rsrp_4g == '--':
+                        rsrp_4g = c['rsrp']
+                    if c['rsrq'] and rsrq_4g == '--':
+                        rsrq_4g = c['rsrq']
+                    if c['sinr'] and sinr_4g == '--':
+                        sinr_4g = c['sinr']
+                    if c['pci'] and lte_pci == '--':
+                        lte_pci = c['pci']
+                    if c['arfcn'] and lte_earfcn == '--':
+                        lte_earfcn = c['arfcn']
+                    if c['cid'] and cell_id == '--':
+                        cell_id = c['cid']
+
+            # DEV2_LTE_NET_STATUS fallback for 4G LTE only (never synthesize 5G NR from LTE)
+            if rsrp_4g == '--':
+                rsrp_4g = _format_dbm(net.get('rfInfoRsrp')) or '--'
+            if rsrq_4g == '--':
+                rsrq_4g = _format_db(net.get('rfInfoRsrq')) or '--'
+            if sinr_4g == '--':
+                sinr_4g = _format_scaled_sinr(net.get('rfInfoSnr')) or '--'
+
+            nt_val = link.get('networkType')
             try:
-                band_str = 'Auto'
-                primary_b_num = ''
-                mode_str = '5G/4G'
-                cell_id = pci = earfcn = '--'
-                rsrp_4g = rsrq_4g = sinr_4g = '--'
-                rsrp_5g = sinr_5g = '--'
-                active_4g_bands = []
-                active_5g_bands = []
+                nt_int = int(str(nt_val).strip()) if nt_val not in (None, '') else None
+            except ValueError:
+                nt_int = None
+            mode_str = NETWORK_TYPE_MAP.get(nt_int, '5G/4G')
 
-                # Newer EX clients (HTTPS) give us get_lte_status and get_lte_serving_cells
-                if hasattr(router, 'get_lte_status'):
+            sim_code = str(link.get('simStatus', '')).strip()
+            sim_status = NX600_SIM_STATUS_MAP.get(sim_code, '')
+
+            band_parts = active_4g_bands + active_5g_bands
+            band_str = ' + '.join(band_parts) if band_parts else 'Auto'
+
+            lte_pcells = [c for c in cells if c['nt'] in (3, 7) and c['cell_connection_status'] == '1']
+            lte_scells = [c for c in cells if c['nt'] in (3, 7) and c['cell_connection_status'] == '2']
+            nr_pcells = [c for c in cells if c['nt'] == 8 and c['cell_connection_status'] == '1']
+            nr_scells = [c for c in cells if c['nt'] == 8 and c['cell_connection_status'] == '2']
+            lte_pcell = lte_pcells[0] if lte_pcells else None
+            nr_pcell = nr_pcells[0] if nr_pcells else None
+            # NX600 status.htm /* NSA_ENDC */: simultaneous LTE primary (3/7) + NR primary (8)
+            is_endc = bool(lte_pcell and nr_pcell)
+            total_statistics = _clean_int_str(intf.get('totalStatistics'))
+
+            return {
+                'band': band_str,
+                'primary_b': primary_b_num,
+                'mode': mode_str,
+                'cell_id': cell_id,
+                'pci': lte_pci,
+                'earfcn': lte_earfcn,
+                'lte_pci': lte_pci,
+                'lte_earfcn': lte_earfcn,
+                'nr_pci': nr_pci,
+                'nr_arfcn': nr_arfcn,
+                'locked_hex': self.locked_summary,
+                'rsrp_4g': rsrp_4g,
+                'rsrq_4g': rsrq_4g,
+                'sinr_4g': sinr_4g,
+                'rsrp_5g': rsrp_5g,
+                'rsrq_5g': rsrq_5g,
+                'sinr_5g': sinr_5g,
+                'sim_status_code': sim_code,
+                'sim_status': sim_status,
+                'connect_status': str(link.get('connectStatus', '')).strip(),
+                'rx_speed': _clean_int_str(intf.get('curRxSpeed')),
+                'tx_speed': _clean_int_str(intf.get('curTxSpeed')),
+                'total_statistics': total_statistics,
+                'isp_name': str(prof.get('ispName', '')).strip(),
+                'is_endc': is_endc,
+                'lte_pcell': lte_pcell,
+                'lte_scells': lte_scells,
+                'nr_pcell': nr_pcell,
+                'nr_scells': nr_scells,
+                'ca': {
+                    'is_endc': is_endc,
+                    'lte_pcell': lte_pcell,
+                    'lte_scells': lte_scells,
+                    'nr_pcell': nr_pcell,
+                    'nr_scells': nr_scells,
+                },
+                'cells': cells,
+            }
+
+        return self._with_session(_op)
+
+    def get_connected_cells(self):
+        """Return all active serving cells (primary '1' and CA SCells '2') from DEV2_LTE_SERVING_CELL_INFO."""
+        def _op(router):
+            act_cls = self._get_real_act_item_cls(router)
+            raw_cells = self._read_optional_full(router, act_cls.GL, 'DEV2_LTE_SERVING_CELL_INFO', LIST_STACK)
+            out = []
+            for c in self._parse_serving_cells(raw_cells):
+                if c['cell_connection_status'] in ('1', '2'):
+                    out.append({
+                        'nt': c['nt'],
+                        'cell_connection_status': c['cell_connection_status'],
+                        'band': c['band'],
+                        'rsrp': c['rsrp'],
+                        'rsrq': c['rsrq'],
+                        'sinr': c['sinr'],
+                        'pci': c['pci'],
+                        'arfcn': c['arfcn'],
+                    })
+            return out
+
+        return self._with_session(_op)
+
+    def get_band_search_info(self):
+        """Full-object reads of DEV2_LTE_BAND_SEARCH and DEV2_LTE_WAN_CFG at LTE_STACK."""
+        def _op(router):
+            act_cls = self._get_real_act_item_cls(router)
+            all_4g, all_5g = [], []
+            current_isp_4g, current_isp_5g = [], []
+            sel_4g, sel_5g = [], []
+            selected_mode = ''
+            network_mode = ''
+            network_mode_options = []
+
+            try:
+                _, bs_items = self._exec_act(router, act_cls.GET, 'DEV2_LTE_BAND_SEARCH', LTE_STACK, [],
+                                             require_data=True)
+                obj = bs_items[0]
+                selected_mode = str(obj.get('selectedMode', '')).strip()
+                # bandList entries: "band,operator,PLMN,currentIspFlag"
+                for item in str(obj.get('bandList', '')).split(';'):
+                    fields = [f.strip() for f in item.split(',')]
+                    if not fields or not fields[0]:
+                        continue
+                    band_tok = fields[0].upper()
+                    is_current_isp = len(fields) >= 4 and fields[-1] == '1'
+                    if band_tok.startswith('B'):
+                        bn = band_tok[1:]
+                        if bn and bn not in all_4g:
+                            all_4g.append(bn)
+                        if bn and is_current_isp and bn not in current_isp_4g:
+                            current_isp_4g.append(bn)
+                    elif band_tok.startswith('N'):
+                        bn = band_tok[1:]
+                        if bn and bn not in all_5g:
+                            all_5g.append(bn)
+                        if bn and is_current_isp and bn not in current_isp_5g:
+                            current_isp_5g.append(bn)
+
+                for part in str(obj.get('selectedBand', '')).split(';'):
+                    p = part.strip().upper()
+                    if p.startswith('B') and p[1:] not in sel_4g:
+                        sel_4g.append(p[1:])
+                    elif p.startswith('N') and p[1:] not in sel_5g:
+                        sel_5g.append(p[1:])
+            except (TPLinkAuthError, TPLinkSessionExpiredError):
+                raise
+            except Exception as e:
+                self._log(tr('Could not read the available bands: {error}', error=e))
+
+            try:
+                _, wan_items = self._exec_act(router, act_cls.GET, 'DEV2_LTE_WAN_CFG', LTE_STACK, [],
+                                              require_data=True)
+                wan = wan_items[0]
+                network_mode = str(wan.get('networkPreferredModeSelected', '')).strip()
+                opt_raw = str(wan.get('networkPreferredModeOptionList', '')).strip()
+                if opt_raw:
+                    network_mode_options = [m.strip() for m in opt_raw.split(',') if m.strip()]
+            except (TPLinkAuthError, TPLinkSessionExpiredError):
+                raise
+            except Exception as e:
+                self._log(f'[TP-Link] DEV2_LTE_WAN_CFG read error: {e}')
+
+            return {
+                'avail_4g': current_isp_4g or all_4g,
+                'avail_5g': current_isp_5g or all_5g,
+                'current_isp_4g': current_isp_4g,
+                'current_isp_5g': current_isp_5g,
+                'all_4g': all_4g,
+                'all_5g': all_5g,
+                'sel_4g': sel_4g,
+                'sel_5g': sel_5g,
+                'selected_mode': selected_mode,
+                'network_mode': network_mode,
+                'network_mode_options': network_mode_options,
+            }
+
+        return self._with_session(_op)
+
+    def scan_native_bands(self, target='4g', poll_interval=2.0, initial_delay=0.5,
+                          max_attempts=90, on_progress=None):
+        """User-initiated native router band scan on DEV2_LTE_BAND_SEARCH (action=3/4).
+
+        Must only be invoked on explicit user action (never during passive polling).
+        """
+        target_key = str(target).strip().lower()
+        if target_key not in BAND_SEARCH_ACTIONS:
+            raise ValueError(f'Unsupported native band scan target: {target!r} (expected "4g" or "5g")')
+        action_code = BAND_SEARCH_ACTIONS[target_key]
+        attempts_limit = max(1, int(max_attempts))
+
+        def _op(router):
+            act_cls = self._get_real_act_item_cls(router)
+            self._exec_act(
+                router, act_cls.SET, 'DEV2_LTE_BAND_SEARCH', LTE_STACK,
+                format_ex_attrs({'action': action_code}),
+                require_data=False,
+            )
+            if initial_delay > 0:
+                time.sleep(initial_delay)
+
+            last_status = 'IDLE'
+            for attempt in range(1, attempts_limit + 1):
+                _, items = self._exec_act(
+                    router, act_cls.GET, 'DEV2_LTE_BAND_SEARCH', LTE_STACK, [],
+                    require_data=True,
+                )
+                obj = items[0]
+                status_code = str(obj.get('status', '0')).strip()
+                status_name = BAND_SEARCH_STATUS.get(status_code, status_code)
+                last_status = status_name
+
+                if on_progress:
                     try:
-                        lte_st = router.get_lte_status()
-                        st = vars(lte_st) if hasattr(lte_st, '__dict__') else {}
-                        if st.get('rsrp') not in (None, '', 0, '0'):
-                            rsrp_4g = f"{st.get('rsrp')}dBm"
-                        if st.get('rsrq') not in (None, '', 0, '0'):
-                            rsrq_4g = f"{st.get('rsrq')}dB"
-                        if st.get('snr') not in (None, ''):
-                            sinr_4g = self._format_sinr_val(st.get('snr'))
-                        nt = st.get('network_type') or st.get('network_type_info')
-                        if nt not in (None, '', '--'):
-                            mode_str = str(nt)
-                            # NSA/SA/NR in the network type means we are on 5G
-                            if any(tok in str(nt).upper() for tok in ('NR', '5G', 'NSA', 'SA')):
-                                if rsrp_5g == '--' and rsrp_4g != '--':
-                                    rsrp_5g = rsrp_4g
+                        on_progress(attempt, attempts_limit, status_name)
                     except Exception:
                         pass
 
-                if hasattr(router, 'get_lte_serving_cells'):
-                    try:
-                        for sc in (router.get_lte_serving_cells() or []):
-                            d = vars(sc) if hasattr(sc, '__dict__') else {}
-                            nt = d.get('network_type')
-                            b = d.get('band')
-                            ch = d.get('arfcn') or d.get('downlink_frequency')
-                            c_r = d.get('rsrp')
-                            c_q = d.get('rsrq')
-                            try:
-                                b_int = int(b)
-                            except (TypeError, ValueError):
-                                b_int = None
-                            # network_type 8 or a band number >= 70 is a 5G NR cell
-                            is_5g = (nt == 8) or (b_int is not None and b_int >= 70)
-                            if is_5g:
-                                if b_int and f'n{b_int}' not in active_5g_bands:
-                                    active_5g_bands.append(f'n{b_int}')
-                                if c_r not in (None, '', 0, '0') and rsrp_5g == '--':
-                                    rsrp_5g = f'{c_r}dBm'
-                            else:
-                                if b_int and f'B{b_int}' not in active_4g_bands:
-                                    active_4g_bands.append(f'B{b_int}')
-                                    if not primary_b_num:
-                                        primary_b_num = str(b_int)
-                                if ch not in (None, '', 0, '0') and earfcn == '--':
-                                    earfcn = str(ch)
-                                if c_r not in (None, '', 0, '0') and rsrp_4g == '--':
-                                    rsrp_4g = f'{c_r}dBm'
-                                if c_q not in (None, '', 0, '0') and rsrq_4g == '--':
-                                    rsrq_4g = f'{c_q}dB'
-                    except Exception:
-                        pass
+                if status_code == '2':  # SUCC
+                    raw_list = str(obj.get('bandList', ''))
+                    entries = parse_band_list(raw_list)
+                    return {
+                        'target': target_key,
+                        'status': 'SUCC',
+                        'bands': entries,
+                        'current_isp_bands': [e for e in entries if e['current_isp']],
+                        'raw_band_list': raw_list,
+                    }
 
-                # Older NX600 firmware: read the modem tables directly
-                serving_cells = self._query_oid_dump(router, ActCls, 'LTE_SERVING_CELL_INFO')
-                if not serving_cells:
-                    serving_cells = self._query_oid_dump(router, ActCls, 'WAN_LTE_SERVING_CELL_INFO')
+                if status_code == '3':  # FAIL
+                    fail_code = str(obj.get('failCode', '0')).strip()
+                    reason = BAND_SEARCH_FAIL_CODES.get(fail_code, f'Unknown error ({fail_code})')
+                    raise TPLinkActError(
+                        f'Native band scan failed (failCode={fail_code}: {reason})',
+                        code=fail_code, oid='DEV2_LTE_BAND_SEARCH',
+                    )
 
-                net_status_list = self._query_oid_dump(router, ActCls, 'LTE_NET_STATUS',
-                                                       stacks=('2,1,0,0,0,0', '1,1,0,0,0,0', '2,0,0,0,0,0', '1,0,0,0,0,0'))
-                link_cfg_list = self._query_oid_dump(router, ActCls, 'WAN_LTE_LINK_CFG',
-                                                     stacks=('2,1,0,0,0,0', '1,1,0,0,0,0'))
-                intf_cfg_list = self._query_oid_dump(router, ActCls, 'WAN_LTE_INTF_CFG',
-                                                     stacks=('2,0,0,0,0,0', '1,0,0,0,0,0', '2,1,0,0,0,0'))
+                # IDLE (0), SEARCHING (1), CANCELLING (4), or unknown: treat as nonterminal with timeout
+                if attempt >= attempts_limit:
+                    raise TPLinkActError(
+                        f'Native band scan timed out after {attempts_limit} attempts (last status={last_status})',
+                        code='SCAN_TIMEOUT', oid='DEV2_LTE_BAND_SEARCH',
+                    )
+                if poll_interval > 0:
+                    time.sleep(poll_interval)
 
-                # Log the fields once, which makes new firmware layouts easy to support
-                if not self._first_dump_logged:
-                    self._first_dump_logged = True
-                    for tag, lst in (
-                        ('LTE_NET_STATUS', net_status_list),
-                        ('LTE_SERVING_CELL_INFO', serving_cells),
-                        ('WAN_LTE_INTF_CFG', intf_cfg_list),
-                        ('WAN_LTE_LINK_CFG', link_cfg_list),
-                    ):
-                        if lst:
-                            sample = {k: v for k, v in lst[0].items()
-                                      if not any(p in k.lower() for p in _PRIVATE_KEYS)}
-                            self._log(f'[NX600 Data] {tag} ({len(lst)}): {sample}')
+            raise TPLinkActError(
+                f'Native band scan timed out after {attempts_limit} attempts (last status={last_status})',
+                code='SCAN_TIMEOUT', oid='DEV2_LTE_BAND_SEARCH',
+            )
 
-                # Serving cells: 4G cells, CA secondaries and 5G NR cells
-                for cell in serving_cells:
-                    conn_st = str(cell.get('cellConnectionStatus', '1'))
-                    b_raw = str(cell.get('band') or cell.get('Band') or '').strip()
-                    net_t = str(cell.get('networkType') or cell.get('rat') or '').upper()
-
-                    c_rsrp = cell.get('rsrp') if _filled(cell.get('rsrp')) else cell.get('RSRP')
-                    c_rsrq = cell.get('rsrq') if _filled(cell.get('rsrq')) else cell.get('RSRQ')
-                    if _filled(cell.get('sinr')):
-                        c_sinr = cell.get('sinr')
-                    else:
-                        c_sinr = cell.get('snr') if _filled(cell.get('snr')) else cell.get('SINR')
-                    c_cid = cell.get('cellId') or cell.get('cid') or cell.get('CID') or cell.get('ECI')
-                    c_pci = cell.get('pci') or cell.get('PCI') or cell.get('physicalCellId')
-                    c_earfcn = (cell.get('earfcn') or cell.get('downlinkFreq') or cell.get('arfcn')
-                                or cell.get('EARFCN') or cell.get('channel'))
-
-                    is_5g_cell = 'NR' in net_t or '5G' in net_t or net_t in ('4', '7') or b_raw.lower().startswith('n')
-
-                    if is_5g_cell:
-                        if b_raw and b_raw not in ('0', '--', 'None', '255'):
-                            num_nr = re.sub(r'\D', '', b_raw)
-                            if num_nr and f'n{num_nr}' not in active_5g_bands:
-                                active_5g_bands.append(f'n{num_nr}')
-                        if _filled(c_rsrp):
-                            rsrp_5g = f"{str(c_rsrp).replace('dBm', '')}dBm"
-                        if _filled(c_sinr):
-                            sinr_5g = self._format_sinr_val(c_sinr)
-                        if _filled(c_pci) and pci == '--':
-                            pci = str(c_pci)
-                        if _filled(c_earfcn) and earfcn == '--':
-                            earfcn = str(c_earfcn)
-                    else:
-                        if conn_st == '0' and not c_rsrp:
-                            continue
-                        if b_raw and b_raw not in ('0', '--', 'None', '255'):
-                            num_only = re.sub(r'\D', '', b_raw)
-                            if num_only:
-                                if f'B{num_only}' not in active_4g_bands:
-                                    active_4g_bands.append(f'B{num_only}')
-                                if not primary_b_num:
-                                    primary_b_num = num_only
-                        if _filled(c_rsrp) and rsrp_4g == '--':
-                            rsrp_4g = f"{str(c_rsrp).replace('dBm', '')}dBm"
-                        if _filled(c_rsrq) and rsrq_4g == '--':
-                            rsrq_4g = f"{str(c_rsrq).replace('dB', '')}dB"
-                        if _filled(c_sinr) and sinr_4g == '--':
-                            sinr_4g = self._format_sinr_val(c_sinr)
-                        if _filled(c_cid) and cell_id == '--':
-                            cell_id = str(c_cid)
-                        if _filled(c_pci) and pci == '--':
-                            pci = str(c_pci)
-                        if _filled(c_earfcn) and earfcn == '--':
-                            earfcn = str(c_earfcn)
-
-                for v_net in net_status_list:
-                    for key in ('rfInfoRsrp', 'rsrp', 'RSRP', 'lteRsrp'):
-                        if _filled(v_net.get(key)) and rsrp_4g == '--':
-                            rsrp_4g = f"{str(v_net.get(key)).replace('dBm', '')}dBm"
-                    for key in ('rfInfoRsrq', 'rsrq', 'RSRQ', 'lteRsrq'):
-                        if _filled(v_net.get(key)) and rsrq_4g == '--':
-                            rsrq_4g = f"{str(v_net.get(key)).replace('dB', '')}dB"
-                    for key in ('rfInfoSnr', 'rfInfoSinr', 'snr', 'sinr', 'SINR', 'SNR'):
-                        if _filled(v_net.get(key)) and sinr_4g == '--':
-                            sinr_4g = self._format_sinr_val(v_net.get(key))
-                    for key in ('nrRsrp', 'rfInfoNrRsrp', 'ssRsrp', 'rsrp5g', 'nr_rsrp'):
-                        if _filled(v_net.get(key)) and rsrp_5g == '--':
-                            rsrp_5g = f"{str(v_net.get(key)).replace('dBm', '')}dBm"
-                    for key in ('nrSinr', 'nrSnr', 'rfInfoNrSnr', 'ssSinr', 'nr_snr'):
-                        if _filled(v_net.get(key)) and sinr_5g == '--':
-                            sinr_5g = self._format_sinr_val(v_net.get(key))
-                    for key in ('cellId', 'cid', 'CID', 'eci'):
-                        if _filled(v_net.get(key)) and cell_id == '--':
-                            cell_id = str(v_net.get(key))
-                    for key in ('pci', 'PCI', 'nrPci', 'physicalCellId'):
-                        if _filled(v_net.get(key)) and pci == '--':
-                            pci = str(v_net.get(key))
-                    for key in ('earfcn', 'EARFCN', 'nrArfcn', 'channel', 'dlEarfcn'):
-                        if _filled(v_net.get(key)) and earfcn == '--':
-                            earfcn = str(v_net.get(key))
-
-                    b4_net = v_net.get('band') or v_net.get('lteBand') or v_net.get('curBand')
-                    if b4_net and str(b4_net) not in ('0', '--', 'None', '', '255'):
-                        num_b = re.sub(r'\D', '', str(b4_net))
-                        if num_b and f'B{num_b}' not in active_4g_bands:
-                            active_4g_bands.append(f'B{num_b}')
-                            if not primary_b_num:
-                                primary_b_num = num_b
-                    b5_net = v_net.get('nrBand') or v_net.get('curNrBand')
-                    if b5_net and str(b5_net) not in ('0', '--', 'None', '', '255'):
-                        num_nr = re.sub(r'\D', '', str(b5_net))
-                        if num_nr and f'n{num_nr}' not in active_5g_bands:
-                            active_5g_bands.append(f'n{num_nr}')
-
-                # Band and mode from the WAN config when nothing else had them
-                for v_cfg in link_cfg_list + intf_cfg_list:
-                    if v_cfg.get('networkType') not in (None, '', '--'):
-                        mode_str = str(v_cfg.get('networkType'))
-                    b_cfg = v_cfg.get('band') or v_cfg.get('curBand') or v_cfg.get('searchBand')
-                    if b_cfg and not active_4g_bands and str(b_cfg) not in ('0', 'All', 'auto', 'Auto', '--', '255'):
-                        active_4g_bands.append(str(b_cfg))
-                        if not primary_b_num:
-                            primary_b_num = re.sub(r'\D', '', str(b_cfg).split(',')[0])
-                    nr_cfg = v_cfg.get('nrBand') or v_cfg.get('curNrBand') or v_cfg.get('nrSearchBand')
-                    if nr_cfg and not active_5g_bands and str(nr_cfg) not in ('0', 'All', 'auto', 'Auto', '--', '255'):
-                        active_5g_bands.append(str(nr_cfg))
-
-                if active_4g_bands:
-                    band_str = ' + '.join(active_4g_bands)
-                if active_5g_bands:
-                    band_str = (band_str + ' + ' if band_str != 'Auto' else '') + ' + '.join(active_5g_bands)
-
-                return {
-                    'band': band_str,
-                    'primary_b': primary_b_num,
-                    'mode': mode_str,
-                    'cell_id': cell_id,
-                    'pci': pci,
-                    'earfcn': earfcn,
-                    'locked_hex': self.locked_summary,
-                    'rsrp_4g': rsrp_4g,
-                    'rsrq_4g': rsrq_4g,
-                    'sinr_4g': sinr_4g,
-                    'rsrp_5g': rsrp_5g,
-                    'sinr_5g': sinr_5g,
-                }
-            finally:
-                self._close_router(router)
+        return self._with_session(_op)
 
     def apply_band(self, lte_hex, mode='00', nr_bands_list=None):
-        """Lock bands on TP-Link EX routers (NX200/NX600) through DEV2_LTE_BAND_SEARCH.
-
-        Taken from the firmware's advanceLte.htm page:
-          selectedMode  1 = auto, 2 = manual
-          selectedBand  bands separated by ';', 4G as B#, 5G as N#, e.g. "B1;B3;B28;N77"
-        The network mode lives in DEV2_LTE_WAN_CFG.networkPreferredModeSelected.
-        """
+        """Lock bands and network mode on NX600 via DEV2_LTE_WAN_CFG + DEV2_LTE_BAND_SEARCH."""
+        net_mode = _resolve_network_mode(mode)
         bands_4g = hex_to_band_numbers(lte_hex)
         bands_5g = [int(x) for x in (nr_bands_list or [])]
         is_auto = str(lte_hex).upper() == 'AUTO' and not bands_5g
 
-        parts = [f'B{b}' for b in bands_4g] + [f'N{n}' for n in bands_5g]
+        # Mode-specific selection rules from NX600 advanceLte.htm
+        if net_mode == '4G Only':
+            if not is_auto and not bands_4g:
+                raise ValueError('4G Only manual mode requires at least one 4G LTE band.')
+            parts = [f'B{b}' for b in bands_4g]
+        elif net_mode == '4G Preferred':
+            parts = [f'B{b}' for b in bands_4g]
+        elif net_mode == '5G Only':
+            parts = [f'N{n}' for n in bands_5g]
+        elif net_mode == '3G Only':
+            parts = []
+        else:
+            # 5G/4G or 5G Preferred: warn when NR-only removes all 4G LTE anchors (NSA risk)
+            if not is_auto and bands_5g and not bands_4g:
+                self._log(tr('Warning: locking 5G bands without a 4G anchor in {mode} mode may break 5G NSA service.',
+                             mode=net_mode))
+            parts = [f'B{b}' for b in bands_4g] + [f'N{n}' for n in bands_5g]
+
         selected_band = ';'.join(parts)
 
-        if is_auto:
-            self.locked_summary = 'Auto All Bands'
-        else:
-            self.locked_summary = ' + '.join(parts) if parts else 'Auto'
+        def _op(router):
+            act_cls = self._get_real_act_item_cls(router)
 
-        net_mode = {'00': '5G/4G', '03': '4G Only', '08': '5G Only'}.get(str(mode), '5G/4G')
-        lte_stack = '1,0,0,0,0,0'
+            self._exec_act(
+                router, act_cls.SET, 'DEV2_LTE_WAN_CFG', LTE_STACK,
+                format_ex_attrs({'networkPreferredModeSelected': net_mode}),
+                require_data=False,
+            )
 
-        with self._session_lock:
-            router = self._open_authorized_router()
-            ActCls = self._get_real_act_item_cls(router)
-            try:
-                if not ActCls or not hasattr(router, 'req_act'):
-                    self._log(tr('Band lock is not available: this client has no req_act/ActItem.'))
-                    return
-
+            # 3G Only does not write DEV2_LTE_BAND_SEARCH per NX600 UI save handler
+            if net_mode != '3G Only':
+                if is_auto or not selected_band:
+                    bs_attrs = format_ex_attrs({'selectedMode': '1'})
+                    expected_mode = '1'
+                else:
+                    bs_attrs = format_ex_attrs({'selectedMode': '2', 'selectedBand': selected_band})
+                    expected_mode = '2'
                 try:
-                    router.req_act([ActCls(ActCls.SET, 'DEV2_LTE_WAN_CFG', lte_stack, '0,0,0,0,0,0',
-                                           [f'"networkPreferredModeSelected":"{net_mode}"'])])
-                except Exception as e:
-                    self._log(tr('Network mode note: {error}', error=e))
-
-                attrs = [f'"selectedMode":"{"1" if is_auto else "2"}"']
-                if not is_auto and selected_band:
-                    attrs.append(f'"selectedBand":"{selected_band}"')
-                try:
-                    router.req_act([ActCls(ActCls.SET, 'DEV2_LTE_BAND_SEARCH', lte_stack, '0,0,0,0,0,0', attrs)])
-                    self._log(tr('Band lock applied, mode: {mode} | bands: [{bands}]',
-                                 mode=net_mode, bands=selected_band or tr('auto')))
+                    self._exec_act(router, act_cls.SET, 'DEV2_LTE_BAND_SEARCH', LTE_STACK, bs_attrs,
+                                   require_data=False)
                 except Exception as e:
                     self._log(tr('Band lock through DEV2_LTE_BAND_SEARCH failed: {error}', error=e))
-            finally:
-                self._close_router(router)
+                    raise
 
-    def get_band_search_info(self):
-        """Bands the carrier allows (from DEV2_LTE_BAND_SEARCH) and the ones selected now."""
-        with self._session_lock:
-            router = self._open_authorized_router()
-            A = self._get_real_act_item_cls(router)
-            avail_4g, sel_4g, sel_5g = [], [], []
-            try:
-                if A and hasattr(router, 'req_act'):
-                    _, v = router.req_act([A(A.GET, 'DEV2_LTE_BAND_SEARCH', '1,0,0,0,0,0', '0,0,0,0,0,0',
-                                             ['selectedMode', 'selectedBand', 'bandList'])])
-                    obj = v[0] if isinstance(v, list) and v else v
-                    if isinstance(obj, list):
-                        obj = obj[0] if obj else {}
-                    obj = obj or {}
-                    # bandList looks like "B1,Operator,PLMN,flag;..." and flag 1 means allowed
-                    for item in str(obj.get('bandList', '')).split(';'):
-                        f = item.split(',')
-                        if f and f[0].startswith('B') and len(f) >= 4 and f[-1].strip() == '1':
-                            bn = f[0][1:]
-                            if bn and bn not in avail_4g:
-                                avail_4g.append(bn)
-                    for part in str(obj.get('selectedBand', '')).split(';'):
-                        p = part.strip()
-                        if p.startswith('B'):
-                            sel_4g.append(p[1:])
-                        elif p.upper().startswith('N'):
-                            sel_5g.append(p[1:])
-            except Exception as e:
-                self._log(tr('Could not read the available bands: {error}', error=e))
-            finally:
-                self._close_router(router)
-            return {'avail_4g': avail_4g, 'sel_4g': sel_4g, 'sel_5g': sel_5g}
+                # Follow-up readback verification
+                _, bs_check = self._exec_act(router, act_cls.GET, 'DEV2_LTE_BAND_SEARCH', LTE_STACK, [],
+                                             require_data=True)
+                actual_mode = str(bs_check[0].get('selectedMode', '')).strip()
+                actual_band = str(bs_check[0].get('selectedBand', '')).strip().upper()
+                if actual_mode != expected_mode:
+                    raise TPLinkActError(
+                        f'DEV2_LTE_BAND_SEARCH readback mismatch: selectedMode={actual_mode!r}, expected {expected_mode!r}',
+                        code='READBACK_MISMATCH', oid='DEV2_LTE_BAND_SEARCH',
+                    )
+                if expected_mode == '2' and actual_band != selected_band.upper():
+                    raise TPLinkActError(
+                        f'DEV2_LTE_BAND_SEARCH readback mismatch: selectedBand={actual_band!r}, expected {selected_band!r}',
+                        code='READBACK_MISMATCH', oid='DEV2_LTE_BAND_SEARCH',
+                    )
 
-    def get_connected_cells(self):
-        """Cells the router is actually connected to. Used to measure CA."""
-        with self._session_lock:
-            router = self._open_authorized_router()
-            out = []
-            try:
-                for c in (router.get_lte_serving_cells() or []):
-                    d = vars(c) if hasattr(c, '__dict__') else {}
-                    out.append({
-                        'nt': d.get('network_type'),
-                        'band': d.get('band'),
-                        'rsrp': d.get('rsrp'),
-                        'rsrq': d.get('rsrq'),
-                    })
-            except Exception:
-                pass
-            finally:
-                self._close_router(router)
-            return out
+            _, wan_check = self._exec_act(router, act_cls.GET, 'DEV2_LTE_WAN_CFG', LTE_STACK, [],
+                                          require_data=True)
+            actual_net_mode = str(wan_check[0].get('networkPreferredModeSelected', '')).strip()
+            if actual_net_mode and actual_net_mode != net_mode:
+                raise TPLinkActError(
+                    f'DEV2_LTE_WAN_CFG readback mismatch: networkPreferredModeSelected={actual_net_mode!r}, expected {net_mode!r}',
+                    code='READBACK_MISMATCH', oid='DEV2_LTE_WAN_CFG',
+                )
 
-    def reattach_wan(self):
-        with self._session_lock:
-            router = self._open_authorized_router()
-            ActCls = self._get_real_act_item_cls(router)
-            try:
-                if hasattr(router, 'set_ewan_connect'):
-                    try:
-                        router.set_ewan_connect(False)
-                        time.sleep(1.2)
-                        router.set_ewan_connect(True)
-                        return
-                    except Exception:
-                        pass
-                if not ActCls or not hasattr(router, 'req_act'):
-                    return
-                # Older firmware: flip the data switch on the WAN objects
-                for oid_name, stacks in (
-                    ('WAN_LTE_INTF_CFG', ('2,0,0,0,0,0', '1,0,0,0,0,0')),
-                    ('WAN_LTE_LINK_CFG', ('2,1,0,0,0,0', '1,1,0,0,0,0')),
-                ):
-                    for obj in self._query_oid_dump(router, ActCls, oid_name, stacks=stacks):
-                        st_idx = obj.get('__stack', stacks[0])
-                        key = 'dataSwitch' if 'dataSwitch' in obj else ('enable' if 'enable' in obj else None)
-                        if key:
-                            try:
-                                router.req_act([ActCls(ActCls.SET, oid_name, st_idx, '0,0,0,0,0,0', [f'{key}=0'])])
-                                time.sleep(1.2)
-                                router.req_act([ActCls(ActCls.SET, oid_name, st_idx, '0,0,0,0,0,0', [f'{key}=1'])])
-                                return
-                            except Exception:
-                                pass
-            finally:
-                self._close_router(router)
+            if is_auto or not selected_band:
+                self.locked_summary = 'Auto All Bands'
+            else:
+                self.locked_summary = ' + '.join(parts)
+            self._log(tr('Band lock applied, mode: {mode} | bands: [{bands}]',
+                         mode=net_mode, bands=selected_band or tr('auto')))
+            return True
+
+        return self._with_session(_op)
+
+    def set_antenna_mode(self, mode):
+        """Set Internal ('0') or External ('1') antenna on NX600 via DEV2_LTE_WAN_CFG."""
+        raw = str(mode).strip().lower()
+        mapping = {'0': '0', 'internal': '0', '1': '1', 'external': '1'}
+        if raw not in mapping:
+            raise ValueError(tr('TP-Link NX600 only supports Internal or External antenna modes (Auto/MIX is not supported).'))
+        target = mapping[raw]
+
+        def _op(router):
+            act_cls = self._get_real_act_item_cls(router)
+            self._exec_act(
+                router, act_cls.SET, 'DEV2_LTE_WAN_CFG', LTE_STACK,
+                format_ex_attrs({'antennaType': target, 'profileAction': '0'}),
+                require_data=False,
+            )
+            _, wan_check = self._exec_act(router, act_cls.GET, 'DEV2_LTE_WAN_CFG', LTE_STACK, [],
+                                          require_data=True)
+            actual = str(wan_check[0].get('antennaType', '')).strip()
+            if actual != target:
+                raise TPLinkActError(
+                    f'DEV2_LTE_WAN_CFG readback mismatch: antennaType={actual!r}, expected {target!r}',
+                    code='READBACK_MISMATCH', oid='DEV2_LTE_WAN_CFG',
+                )
+            label = 'External' if target == '1' else 'Internal'
+            self._log(tr('Antenna mode applied ({mode}).', mode=label))
+            return True
+
+        return self._with_session(_op)
+
+    def reattach_wan(self, *, drop_timeout=10.0, reconnect_timeout=30.0, poll_interval=1.0):
+        """Toggle mobile data via DEV2_LTE_WAN_CFG.dataSwitchStatusBackup and poll DEV2_LTE_LINK_CFG."""
+        def _op(router):
+            act_cls = self._get_real_act_item_cls(router)
+            initial_links = self._read_optional_full(router, act_cls.GET, 'DEV2_LTE_LINK_CFG', LTE_STACK)
+            initial_status = str(initial_links[0].get('connectStatus', '')).strip() if initial_links else ''
+            connected_states = ('2',) if initial_status == '2' else ('1', '2')
+
+            self._exec_act(
+                router, act_cls.SET, 'DEV2_LTE_WAN_CFG', LTE_STACK,
+                format_ex_attrs({'dataSwitchStatusBackup': '0', 'profileAction': '0'}),
+                require_data=False,
+            )
+
+            drop_deadline = time.monotonic() + max(0.0, float(drop_timeout))
+            while time.monotonic() < drop_deadline:
+                links = self._read_optional_full(router, act_cls.GET, 'DEV2_LTE_LINK_CFG', LTE_STACK)
+                st = str(links[0].get('connectStatus', '')).strip() if links else ''
+                if st in ('0', '3'):
+                    break
+                if poll_interval > 0:
+                    time.sleep(poll_interval)
+
+            self._exec_act(
+                router, act_cls.SET, 'DEV2_LTE_WAN_CFG', LTE_STACK,
+                format_ex_attrs({'dataSwitchStatusBackup': '1', 'profileAction': '0'}),
+                require_data=False,
+            )
+
+            reconn_deadline = time.monotonic() + max(0.0, float(reconnect_timeout))
+            while True:
+                links = self._read_optional_full(router, act_cls.GET, 'DEV2_LTE_LINK_CFG', LTE_STACK)
+                st = str(links[0].get('connectStatus', '')).strip() if links else ''
+                if st in connected_states:
+                    return True
+                if time.monotonic() >= reconn_deadline:
+                    self._log(tr('WAN reattach did not report a connected state before timeout.'))
+                    return False
+                if poll_interval > 0:
+                    time.sleep(poll_interval)
+
+        return self._with_session(_op)
 
     def get_sms_list(self):
-        with self._session_lock:
-            router = self._open_authorized_router()
-            ActCls = self._get_real_act_item_cls(router)
+        def _op(router):
+            if not hasattr(router, 'get_sms'):
+                raise TPLinkError('SMS read is not supported by this TP-Link client.')
             messages = []
-            try:
-                if hasattr(router, 'get_sms') and 'C3200' not in router.__class__.__name__:
-                    for m in router.get_sms():
-                        messages.append({
-                            'phone': getattr(m, 'sender', 'Unknown'),
-                            'date': str(getattr(m, 'received_at', '')),
-                            'content': getattr(m, 'message', ''),
-                        })
-                elif ActCls and hasattr(router, 'req_act'):
-                    for sms_oid in ('LTE_SMS_RECVMSG_ENTRY', 'WAN_LTE_SMS_RECVMSG_ENTRY'):
-                        for m in self._query_oid_dump(router, ActCls, sms_oid):
-                            messages.append({
-                                'phone': str(m.get('from') or m.get('number') or 'Unknown'),
-                                'date': str(m.get('receivedTime') or m.get('time') or ''),
-                                'content': str(m.get('content') or m.get('text') or ''),
-                            })
-                        if messages:
-                            break
-            except Exception:
-                pass
-            finally:
-                self._close_router(router)
+            for m in router.get_sms() or []:
+                messages.append({
+                    'phone': getattr(m, 'sender', 'Unknown'),
+                    'date': str(getattr(m, 'received_at', '')),
+                    'content': getattr(m, 'content', getattr(m, 'message', '')),
+                })
             return messages
 
+        return self._with_session(_op)
+
     def send_sms(self, phone, content):
-        with self._session_lock:
-            router = self._open_authorized_router()
-            ActCls = self._get_real_act_item_cls(router)
-            try:
-                if hasattr(router, 'send_sms') and 'C3200' not in router.__class__.__name__:
-                    router.send_sms(phone, content)
-                    return True
-                if ActCls and hasattr(router, 'req_act'):
-                    router.req_act([ActCls(ActCls.SET, 'LTE_SMS_SENDNEWMSG', '2,1,0,0,0,0', '0,0,0,0,0,0',
-                                           [f'to={phone}', f'textContent={content}'])])
-                    return True
-            finally:
-                self._close_router(router)
-            return False
+        if '\r' in str(phone) or '\n' in str(phone):
+            raise ValueError('SMS destination must not contain CR/LF characters.')
+
+        def _op(router):
+            if not hasattr(router, 'send_sms'):
+                raise TPLinkError('SMS send is not supported by this TP-Link client.')
+            router.send_sms(str(phone), str(content))
+            return True
+
+        return self._with_session(_op)
 
     def reboot(self):
-        with self._session_lock:
-            router = self._open_authorized_router()
-            try:
-                router.reboot()
-            finally:
-                self._close_router(router)
+        def _op(router):
+            router.reboot()
+            return True
+
+        try:
+            return self._with_session(_op)
+        finally:
+            self.close()

@@ -1,4 +1,4 @@
-"""Main window of DS1 Router Lock."""
+"""Main window of Mawja."""
 
 import io
 import sys
@@ -12,12 +12,15 @@ if sys.stderr is None:
 
 import codecs
 import ctypes
+import math
 import os
 import re
 import socket
 import subprocess
 import threading
 import time
+import tkinter as tk
+import tkinter.font as tkfont
 import tkinter.messagebox as msgbox
 import traceback
 import webbrowser
@@ -25,8 +28,6 @@ import webbrowser
 import customtkinter as ctk
 import requests
 import speedtest
-from huawei_lte_api.Client import Client
-from huawei_lte_api.Connection import Connection
 
 try:
     import winsound
@@ -35,22 +36,19 @@ except ImportError:
 
 from . import __version__
 from .constants import (
-    ANTENNA_MODES, APP_NAME, BAND_PRESETS, COLOR_ACCENT, COLOR_ACCENT_HOVER, COLOR_BG, COLOR_CARD,
-    COLOR_CARD_ALT, COLOR_DANGER, COLOR_SUCCESS, COLOR_SUCCESS_HOVER, COLOR_TEXT_MAIN, COLOR_TEXT_MUTED,
-    COLOR_WARN, DNS_PRESETS, INDIVIDUAL_4G_BANDS, INDIVIDUAL_5G_BANDS, ISSUES_URL, NETWORK_MODES,
-    PING_SERVERS, RADAR_SCAN_BANDS, REPO_URL, ROUTER_MODELS,
+    ANTENNA_MODES, APP_NAME, BAND_PRESETS, COLOR_5G, COLOR_ACCENT, COLOR_ACCENT_HOVER, COLOR_BG,
+    COLOR_BORDER, COLOR_CARD, COLOR_CARD_ALT, COLOR_DANGER, COLOR_LOG_BG, COLOR_LTE, COLOR_SUCCESS,
+    COLOR_SUCCESS_HOVER, COLOR_SURFACE_MUTED, COLOR_TEXT_MAIN, COLOR_TEXT_MUTED, COLOR_WARN,
+    DNS_PRESETS, INDIVIDUAL_4G_BANDS, INDIVIDUAL_5G_BANDS, ISSUES_URL, NETWORK_MODES, PING_SERVERS,
+    RADAR_SCAN_BANDS, REPO_URL, ROUTER_MODELS,
 )
 from .i18n import LANGUAGES, get_language, set_language, system_language, tr, tr_noop
+from .routers.huawei import HuaweiController, decode_lte_band_mask
 from .routers.tplink import TPLinkController
 from .routers.zte import ZTEController
 from .signal_utils import band_mask, describe_tower, local_ip_towards, parse_db_num
 from .storage import load_profiles, load_settings, save_profiles, save_settings
-
-# Huawei API errors that mean the session expired and we have to log in again
-SESSION_ERRORS = ('100003', '125002', '125003')
-
-# What Huawei/Brovi firmwares report when no band lock is set
-HUAWEI_AUTO_MASKS = ('7A0080800D5', '7FFFFFFFFFFFFFFF')
+from .telemetry import TelemetryClient, build_telemetry_payload, format_exception_traceback
 
 # "time=23ms" in the ping output of the usual Windows display languages
 PING_TIME_RE = re.compile(r'(?:time|tiempo|temps|zeit|tempo|tijd|czas|süre|время|الوقت)\s*[=<]\s*(\d+)',
@@ -76,6 +74,54 @@ def resource_path(*parts):
     return os.path.join(base, *parts)
 
 
+MAX_LOG_LINES = 500
+BUSY_SPINNER_FRAMES = ('⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏')
+
+
+def pick_font_family(preferred, fallback):
+    """Return preferred Windows 11 font family when installed, else fallback cleanly."""
+    try:
+        available = {f.lower() for f in tkfont.families()}
+        if preferred.lower() in available:
+            return preferred
+    except Exception:
+        pass
+    return fallback
+
+
+def _lerp_hex(c1, c2, t):
+    """Linearly interpolate between two #RRGGBB hex colors for smooth pulse animations."""
+    t = max(0.0, min(1.0, float(t)))
+    r1, g1, b1 = int(c1[1:3], 16), int(c1[3:5], 16), int(c1[5:7], 16)
+    r2, g2, b2 = int(c2[1:3], 16), int(c2[3:5], 16), int(c2[5:7], 16)
+    return f'#{int(r1 + (r2 - r1) * t):02x}{int(g1 + (g2 - g1) * t):02x}{int(b1 + (b2 - b1) * t):02x}'
+
+
+def _ease_step(current, target, factor=0.28, snap=0.004):
+    """Compute one ease-out interpolation step for animated signal meters."""
+    diff = float(target) - float(current)
+    if abs(diff) <= snap:
+        return float(target), True
+    return float(current) + diff * factor, False
+
+
+def format_throughput(bps):
+    """Format raw bytes/sec (DEV2_XTP_LTE_INTF_CFG curRxSpeed/curTxSpeed) for display."""
+    if bps is None or bps == '':
+        return '0 B/s'
+    try:
+        val = float(str(bps).strip())
+    except ValueError:
+        return '0 B/s'
+    if val < 0:
+        val = 0.0
+    if val >= 1_000_000:
+        return f'{val / 1_000_000:.1f} MB/s'
+    if val >= 1_000:
+        return f'{val / 1_000:.1f} KB/s'
+    return f'{int(round(val))} B/s'
+
+
 def restart_app():
     if getattr(sys, 'frozen', False):
         subprocess.Popen([sys.executable] + sys.argv[1:])
@@ -88,21 +134,31 @@ class RouterLockApp(ctk.CTk):
     def __init__(self, settings):
         super().__init__()
         self.settings = settings
+        self.ui_font = pick_font_family('Segoe UI Variable Text', 'Segoe UI')
+        self.mono_font = pick_font_family('Cascadia Mono', 'Consolas')
         try:
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('ds1.routerlock')
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('mawja.routerlock')
             self.iconbitmap(resource_path('assets', 'icon.ico'))
         except Exception:
             pass
 
-        self.title(f'{APP_NAME} {__version__}')
+        self.title(f"{tr('Mawja')} {__version__}")
         self.geometry('1150x860')
         self.minsize(1040, 740)
         self.configure(fg_color=COLOR_BG)
         self.bind_all('<Control-KeyPress>', self._handle_global_ctrl_shortcuts)
 
-        # Huawei/Brovi session (huawei-lte-api); the other families have their own controller
-        self.connection = None
-        self.client = None
+        # Lightweight animation & lifecycle state (auto-cancelled on close)
+        self._closing = False
+        self._anim_after_ids = set()
+        self._pulse_phase = 0
+        self._busy_label = ''
+        self._task_buttons = []
+        self._meter_state = {'rsrp': [0.0, 0.0], 'sinr': [0.0, 0.0]}
+        self._meter_anim_running = False
+
+        # Dedicated router backend controllers (zero UI coupling)
+        self.huawei_client = None
         self.zte_client = None
         self.tplink_client = None
         self.active_engine = None  # 'huawei', 'zte' or 'tplink' once connected
@@ -136,15 +192,288 @@ class RouterLockApp(ctk.CTk):
         self.chk_4g_vars = {}
         self.chk_5g_vars = {}
 
+        # Strictly opt-in crash & diagnostic telemetry (default False)
+        self.telemetry_enabled = bool(self.settings.get('telemetry_enabled', False))
+        self.telemetry = TelemetryClient(enabled=self.telemetry_enabled)
+        self._last_signal_snapshot = {}
+        self._install_exception_hooks()
+
+        self.protocol('WM_DELETE_WINDOW', self._on_close)
         self.build_main_ui()
+        self._start_pulse_animation()
+
+    def _install_exception_hooks(self):
+        """Hook unhandled main/worker/Tk exceptions for strictly opt-in telemetry."""
+        self._prev_sys_excepthook = sys.excepthook
+        self._prev_threading_excepthook = getattr(threading, 'excepthook', None)
+
+        def _sys_hook(exc_type, exc_value, exc_tb):
+            self._auto_report_exc_info(exc_type, exc_value, exc_tb)
+            if self._prev_sys_excepthook:
+                self._prev_sys_excepthook(exc_type, exc_value, exc_tb)
+
+        def _thread_hook(args):
+            self._auto_report_exc_info(args.exc_type, args.exc_value, args.exc_traceback)
+            if self._prev_threading_excepthook:
+                self._prev_threading_excepthook(args)
+
+        sys.excepthook = _sys_hook
+        if hasattr(threading, 'excepthook'):
+            threading.excepthook = _thread_hook
+
+    def report_callback_exception(self, exc, val, tb):
+        self._auto_report_exc_info(exc, val, tb)
+        super().report_callback_exception(exc, val, tb)
+
+    def _build_telemetry_payload(self, *, exception_type, error_code='', traceback_text='', manual_report=False):
+        snap = self.__dict__.get('_last_signal_snapshot') or {}
+        lte_count = (1 if snap.get('lte_pcell') else 0) + len(snap.get('lte_scells') or [])
+        nr_count = (1 if snap.get('nr_pcell') else 0) + len(snap.get('nr_scells') or [])
+        caps = {
+            'engine': str(self.__dict__.get('active_engine') or 'none'),
+            'is_endc': bool(snap.get('is_endc', False)),
+            'has_4g': lte_count > 0 or parse_db_num(snap.get('rsrp_str', '--')) > -140,
+            'has_5g': nr_count > 0 or parse_db_num(snap.get('rsrp_5g', '--')) > -140,
+            'lte_cell_count': lte_count,
+            'nr_cell_count': nr_count,
+            'mode': str(self.__dict__.get('locked_mode_target') or '00'),
+            'language': get_language(),
+            'manual_report': bool(manual_report),
+        }
+        model = self.__dict__.get('active_model') or ''
+        if not model and hasattr(self, 'model_combo'):
+            try:
+                model = self.model_combo.get()
+            except Exception:
+                model = ''
+        return build_telemetry_payload(
+            app_version=__version__,
+            router_family=self.__dict__.get('active_engine') or 'unknown',
+            router_model=model,
+            error_code=error_code,
+            exception_type=exception_type,
+            traceback_text=traceback_text,
+            capability_summary=caps,
+        )
+
+    def _auto_report_exc_info(self, exc_type, exc_value, exc_tb):
+        client = self.__dict__.get('telemetry')
+        if client is None or not client.enabled:
+            return
+        try:
+            err_code = getattr(exc_value, 'code', '') or ''
+            tb_text = format_exception_traceback(exc_type, exc_value, exc_tb)
+            payload = self._build_telemetry_payload(
+                exception_type=getattr(exc_type, '__name__', str(exc_type)),
+                error_code=str(err_code),
+                traceback_text=tb_text,
+                manual_report=False,
+            )
+            client.send_report(payload, manual=False)
+        except Exception:
+            pass
+
+    def _report_background_error(self, err):
+        self._auto_report_exc_info(type(err), err, err.__traceback__)
+
+    def _close_active_sessions(self):
+        """Close any open router session and reset stale band-lock tracking."""
+        with self.api_lock:
+            tp_client = self.__dict__.get('tplink_client')
+            if tp_client is not None:
+                try:
+                    tp_client.close()
+                except Exception:
+                    pass
+                self.tplink_client = None
+            hw_client = self.__dict__.get('huawei_client')
+            if hw_client is not None:
+                try:
+                    hw_client.close()
+                except Exception:
+                    pass
+                self.huawei_client = None
+            self.zte_client = None
+        self.locked_hex_target = 'AUTO'
+        self.locked_mode_target = '00'
+        self.locked_nr_list = []
+
+    def _on_close(self):
+        self._closing = True
+        self.alignment_active = False
+        self.active_engine = None
+        for aid in list(self.__dict__.get('_anim_after_ids') or ()):
+            try:
+                self.after_cancel(aid)
+            except Exception:
+                pass
+        if '_anim_after_ids' in self.__dict__:
+            self._anim_after_ids.clear()
+        try:
+            self._close_active_sessions()
+        except Exception:
+            pass
+        self.destroy()
+
+    def _schedule_anim(self, delay_ms, callback):
+        """Schedule a tracked Tk timer that cancels cleanly on window close."""
+        if self.__dict__.get('_closing'):
+            return None
+        aid_box = [None]
+
+        def _wrapped():
+            ids = self.__dict__.get('_anim_after_ids')
+            if ids is not None and aid_box[0] is not None:
+                ids.discard(aid_box[0])
+            if not self.__dict__.get('_closing'):
+                callback()
+
+        try:
+            aid = self.after(delay_ms, _wrapped)
+            aid_box[0] = aid
+            ids = self.__dict__.get('_anim_after_ids')
+            if ids is not None:
+                ids.add(aid)
+            return aid
+        except Exception:
+            return None
+
+    def _start_pulse_animation(self):
+        self._schedule_anim(140, self._pulse_tick)
+
+    def _pulse_tick(self):
+        if self.__dict__.get('_closing'):
+            return
+        self._pulse_phase = (self.__dict__.get('_pulse_phase', 0) + 1) % 24
+        wave = 0.5 + 0.5 * math.sin((self._pulse_phase / 24.0) * 2.0 * math.pi)
+        dot = self.__dict__.get('status_dot')
+        busy_lbl = self.__dict__.get('lbl_busy_status')
+
+        if self.__dict__.get('is_running_task'):
+            if dot is not None:
+                dot.configure(text_color=_lerp_hex('#B45309', '#FCD34D', wave))
+            if busy_lbl is not None:
+                frame = BUSY_SPINNER_FRAMES[self._pulse_phase % len(BUSY_SPINNER_FRAMES)]
+                label = self.__dict__.get('_busy_label') or tr('Working...')
+                busy_lbl.configure(text=f'{frame} {label}', text_color=COLOR_WARN)
+        elif self.__dict__.get('active_engine'):
+            if dot is not None:
+                dot.configure(text_color=_lerp_hex('#059669', '#34D399', wave))
+            if busy_lbl is not None and busy_lbl.cget('text'):
+                busy_lbl.configure(text='')
+        else:
+            if dot is not None:
+                dot.configure(text_color=COLOR_DANGER)
+            if busy_lbl is not None and busy_lbl.cget('text'):
+                busy_lbl.configure(text='')
+
+        self._schedule_anim(120, self._pulse_tick)
+
+    def _set_meter_target(self, key, target):
+        """Smoothly ease RSRP/SINR progress bars instead of snapping."""
+        val = max(0.0, min(1.0, float(target)))
+        state = self.__dict__.get('_meter_state')
+        if state is None:
+            return
+        state.setdefault(key, [0.0, 0.0])[1] = val
+        if not self.__dict__.get('_meter_anim_running'):
+            self._meter_anim_running = True
+            self._schedule_anim(30, self._meter_tick)
+
+    def _meter_tick(self):
+        if self.__dict__.get('_closing'):
+            self._meter_anim_running = False
+            return
+        state = self.__dict__.get('_meter_state') or {}
+        widgets = {'rsrp': self.__dict__.get('bar_rsrp'), 'sinr': self.__dict__.get('bar_sinr')}
+        still_moving = False
+        for key, pair in state.items():
+            nxt, done = _ease_step(pair[0], pair[1])
+            pair[0] = nxt
+            bar = widgets.get(key)
+            if bar is not None:
+                try:
+                    bar.set(nxt)
+                except Exception:
+                    pass
+            if not done:
+                still_moving = True
+        if still_moving:
+            self._schedule_anim(33, self._meter_tick)
+        else:
+            self._meter_anim_running = False
+
+    def _set_task_busy(self, active, label=''):
+        """Toggle busy state, inline animated spinner, and task-button enablement safely."""
+        self.is_running_task = bool(active)
+        self._busy_label = str(label) if active else ''
+        buttons = list(self.__dict__.get('_task_buttons') or ())
+        btn_state = 'disabled' if active else 'normal'
+
+        def _apply():
+            for btn in buttons:
+                try:
+                    btn.configure(state=btn_state)
+                except Exception:
+                    pass
+            busy_lbl = self.__dict__.get('lbl_busy_status')
+            if busy_lbl is not None:
+                if active:
+                    busy_lbl.configure(text=f'{BUSY_SPINNER_FRAMES[0]} {self._busy_label or tr("Working...")}',
+                                       text_color=COLOR_WARN)
+                else:
+                    busy_lbl.configure(text='')
+
+        if hasattr(self, 'ui_call'):
+            self.ui_call(_apply)
+
+    @staticmethod
+    def _widget_is_readonly(widget):
+        try:
+            return str(widget.cget('state')).lower() in ('readonly', 'disabled')
+        except Exception:
+            return False
 
     def _handle_global_ctrl_shortcuts(self, event):
-        # Ctrl+V and Ctrl+A do nothing in Tk entries while a non-Latin keyboard
-        # layout (Arabic, for example) is active, so match them by key code.
+        # Ctrl+A/C/V/X do nothing in Tk entries/textboxes while a non-Latin keyboard
+        # layout (Arabic, for example) is active, so match them by Windows virtual keycode.
         widget = event.widget
-        if not isinstance(widget, (ctk.CTkEntry, ctk.CTkTextbox)) and not hasattr(widget, 'insert'):
+        is_text = isinstance(widget, (ctk.CTkTextbox, tk.Text))
+        is_entry = isinstance(widget, (ctk.CTkEntry, tk.Entry))
+        if not (is_text or is_entry or hasattr(widget, 'insert')):
             return None
-        if event.keycode == 86 and getattr(event, 'keysym', '').lower() != 'v':
+
+        keysym = getattr(event, 'keysym', '').lower()
+        code = getattr(event, 'keycode', None)
+
+        # Ctrl+A (Select all)
+        if code == 65 and keysym != 'a':
+            try:
+                if is_text:
+                    widget.tag_add('sel', '1.0', 'end-1c')
+                else:
+                    widget.select_range(0, 'end')
+                    if hasattr(widget, 'icursor'):
+                        widget.icursor('end')
+                return 'break'
+            except Exception:
+                return None
+
+        # Ctrl+C (Copy)
+        if code == 67 and keysym != 'c':
+            try:
+                selected = widget.selection_get()
+                if selected:
+                    self.clipboard_clear()
+                    self.clipboard_append(selected)
+                return 'break'
+            except Exception:
+                return None
+
+        # Ctrl+V (Paste)
+        if code == 86 and keysym != 'v':
+            if self._widget_is_readonly(widget):
+                return 'break'
             try:
                 clip = self.clipboard_get()
                 try:
@@ -154,13 +483,22 @@ class RouterLockApp(ctk.CTk):
                 widget.insert('insert', clip)
                 return 'break'
             except Exception:
-                pass
-        elif event.keycode == 65 and getattr(event, 'keysym', '').lower() != 'a':
+                return None
+
+        # Ctrl+X (Cut)
+        if code == 88 and keysym != 'x':
+            if self._widget_is_readonly(widget):
+                return 'break'
             try:
-                widget.select_range(0, 'end')
+                selected = widget.selection_get()
+                if selected:
+                    self.clipboard_clear()
+                    self.clipboard_append(selected)
+                    widget.delete('sel.first', 'sel.last')
                 return 'break'
             except Exception:
-                pass
+                return None
+
         return None
 
     def ui_call(self, func, *args, **kwargs):
@@ -193,6 +531,11 @@ class RouterLockApp(ctk.CTk):
         def _append():
             try:
                 self.log_box.insert('end', f"[{time.strftime('%H:%M:%S')}] {text}\n")
+                # Cap activity log to MAX_LOG_LINES so long sessions never grow unbounded
+                line_count = int(str(self.log_box.index('end-1c')).split('.')[0])
+                if line_count > MAX_LOG_LINES:
+                    excess = line_count - MAX_LOG_LINES
+                    self.log_box.delete('1.0', f'{excess + 1}.0')
                 self.log_box.see('end')
             except Exception:
                 pass
@@ -282,17 +625,21 @@ class RouterLockApp(ctk.CTk):
             return
         self.settings['language'] = code
         save_settings(self.settings)
+        self._close_active_sessions()
         restart_app()
         self.destroy()
 
     # ------------------------------------------------------------------ layout
 
     def build_main_ui(self):
-        bold = ('Segoe UI', 12, 'bold')
-        top_bar = ctk.CTkFrame(self, corner_radius=12, fg_color=COLOR_CARD)
+        ui = self.ui_font
+        mono = self.mono_font
+        bold = (ui, 12, 'bold')
+        top_bar = ctk.CTkFrame(self, corner_radius=12, fg_color=COLOR_CARD,
+                               border_width=1, border_color=COLOR_BORDER)
         top_bar.pack(pady=(8, 4), padx=14, fill='x')
 
-        # Row 1: saved profiles and language. Row 2: the connection itself.
+        # Row 1: brand mark, saved profiles and language. Row 2: the connection itself.
         # Widgets on the right are packed first so a narrow window can't push them out.
         row1 = ctk.CTkFrame(top_bar, fg_color='transparent')
         row1.pack(fill='x', padx=12, pady=(6, 2))
@@ -300,93 +647,127 @@ class RouterLockApp(ctk.CTk):
         row2.pack(fill='x', padx=12, pady=(2, 6))
 
         self.lang_menu = ctk.CTkOptionMenu(row1, values=list(LANGUAGES.values()), width=110, height=26,
-                                           font=('Segoe UI', 11, 'bold'), fg_color=COLOR_CARD_ALT,
+                                           font=(ui, 11, 'bold'), fg_color=COLOR_CARD_ALT,
                                            button_color=COLOR_CARD_ALT, button_hover_color=COLOR_ACCENT,
                                            command=self.on_language_selected)
         self.lang_menu.set(LANGUAGES[get_language()])
         self.lang_menu.pack(side='right', padx=(4, 2))
         ctk.CTkLabel(row1, text=tr('Language') + ':', font=bold, text_color=COLOR_TEXT_MUTED).pack(side='right', padx=4)
 
+        brand_pill = ctk.CTkFrame(row1, corner_radius=8, fg_color=COLOR_CARD_ALT,
+                                  border_width=1, border_color=COLOR_BORDER)
+        brand_pill.pack(side='left', padx=(0, 10))
+        ctk.CTkLabel(brand_pill, text=f"{tr('Mawja')}", font=(ui, 13, 'bold'),
+                     text_color=COLOR_5G).pack(side='left', padx=(8, 4), pady=2)
+        ctk.CTkLabel(brand_pill, text=f'v{__version__}', font=(mono, 10, 'bold'),
+                     text_color=COLOR_TEXT_MUTED).pack(side='left', padx=(0, 8), pady=2)
+
         ctk.CTkLabel(row1, text=tr('Profile:'), font=bold, text_color=COLOR_TEXT_MUTED).pack(side='left', padx=(2, 4))
-        self.profile_combo = ctk.CTkComboBox(row1, values=list(self.profiles_db.keys()), width=200,
-                                             font=('Segoe UI', 12), command=self.on_profile_selected)
+        self.profile_combo = ctk.CTkComboBox(row1, values=list(self.profiles_db.keys()), width=190,
+                                             font=(ui, 12), state='readonly', command=self.on_profile_selected)
         self.profile_combo.pack(side='left', padx=2)
-        ctk.CTkButton(row1, text=tr('Save'), width=50, height=28, font=bold, fg_color=COLOR_CARD_ALT,
+        ctk.CTkButton(row1, text=tr('Save'), width=52, height=28, font=bold, fg_color=COLOR_CARD_ALT,
                       hover_color=COLOR_ACCENT, command=self.save_current_profile_dialog).pack(side='left', padx=2)
-        ctk.CTkButton(row1, text=tr('Delete'), width=45, height=28, font=bold, fg_color=COLOR_CARD_ALT,
+        ctk.CTkButton(row1, text=tr('Delete'), width=48, height=28, font=bold, fg_color=COLOR_CARD_ALT,
                       hover_color=COLOR_DANGER, command=self.delete_selected_profile).pack(side='left', padx=2)
 
-        self.status_lbl = ctk.CTkLabel(row2, text=tr('Not connected ●'), text_color=COLOR_DANGER, font=bold)
-        self.status_lbl.pack(side='right', padx=4)
+        status_wrap = ctk.CTkFrame(row2, fg_color='transparent')
+        status_wrap.pack(side='right', padx=4)
+        self.status_dot = ctk.CTkLabel(status_wrap, text='●', text_color=COLOR_DANGER, font=(ui, 14, 'bold'))
+        self.status_dot.pack(side='right', padx=(3, 0))
+        self.status_lbl = ctk.CTkLabel(status_wrap, text=tr('Not connected'), text_color=COLOR_DANGER, font=bold)
+        self.status_lbl.pack(side='right', padx=(0, 2))
 
         ctk.CTkLabel(row2, text=tr('Model:'), font=bold, text_color=COLOR_TEXT_MUTED).pack(side='left', padx=(2, 3))
-        self.model_combo = ctk.CTkComboBox(row2, values=list(ROUTER_MODELS.keys()), width=230,
-                                           font=('Segoe UI', 12), command=self.on_model_selected)
+        self.model_combo = ctk.CTkComboBox(row2, values=list(ROUTER_MODELS.keys()), width=225,
+                                           font=(ui, 12), state='readonly', command=self.on_model_selected)
         self.model_combo.pack(side='left', padx=2)
 
         ctk.CTkLabel(row2, text='IP:', font=bold, text_color=COLOR_TEXT_MUTED).pack(side='left', padx=(6, 2))
-        self.ip_entry = ctk.CTkEntry(row2, width=105, font=('Consolas', 12, 'bold'), justify='center')
+        self.ip_entry = ctk.CTkEntry(row2, width=105, font=(mono, 11, 'bold'), justify='center',
+                                     border_color=COLOR_BORDER)
         self.ip_entry.insert(0, '192.168.1.1')
         self.ip_entry.pack(side='left', padx=2)
 
         ctk.CTkLabel(row2, text=tr('Password:'), font=bold, text_color=COLOR_TEXT_MUTED).pack(side='left', padx=(6, 2))
-        self.pass_entry = ctk.CTkEntry(row2, width=130, font=('Consolas', 12, 'bold'), placeholder_text=tr('Password'))
+        self.pass_entry = ctk.CTkEntry(row2, width=125, font=(mono, 11, 'bold'), placeholder_text=tr('Password'),
+                                       border_color=COLOR_BORDER)
         self.pass_entry.pack(side='left', padx=2)
 
-        ctk.CTkButton(row2, text=tr('Paste'), width=45, height=28, fg_color=COLOR_CARD_ALT, hover_color=COLOR_ACCENT,
-                      font=('Segoe UI', 11, 'bold'), command=self._paste_password_btn).pack(side='left', padx=2)
-        ctk.CTkButton(row2, text=tr('Connect'), width=105, height=30, fg_color=COLOR_ACCENT,
+        ctk.CTkButton(row2, text=tr('Paste'), width=46, height=28, fg_color=COLOR_CARD_ALT, hover_color=COLOR_ACCENT,
+                      font=(ui, 11, 'bold'), command=self._paste_password_btn).pack(side='left', padx=2)
+        ctk.CTkButton(row2, text=tr('Connect'), width=102, height=30, fg_color=COLOR_ACCENT,
                       hover_color=COLOR_ACCENT_HOVER, font=bold, command=self.connect_router).pack(side='left', padx=5)
-        ctk.CTkButton(row2, text=tr('Reboot'), width=80, height=30, fg_color='#334155', hover_color=COLOR_WARN,
+        ctk.CTkButton(row2, text=tr('Reboot'), width=78, height=30, fg_color=COLOR_SURFACE_MUTED, hover_color=COLOR_WARN,
                       font=bold, command=self.reboot_router).pack(side='left', padx=2)
 
         self.on_profile_selected(list(self.profiles_db.keys())[0])
 
         cards_row = ctk.CTkFrame(self, fg_color='transparent')
         cards_row.pack(pady=4, padx=14, fill='x')
-        for i in range(4):
-            cards_row.grid_columnconfigure(i, weight=1, uniform='card')
+        # Give signal (c2) and cell (c3) cards wider weights so metrics never clip at 1040px-1150px
+        for col, weight in ((0, 2), (1, 3), (2, 3), (3, 2)):
+            cards_row.grid_columnconfigure(col, weight=weight)
 
-        card_title = ('Segoe UI', 11, 'bold')
-        c1 = ctk.CTkFrame(cards_row, corner_radius=10, fg_color=COLOR_CARD)
+        card_title = (ui, 11, 'bold')
+        metric_font = (mono, 10, 'bold')
+        c1 = ctk.CTkFrame(cards_row, corner_radius=10, fg_color=COLOR_CARD, border_width=1, border_color=COLOR_BORDER)
         c1.grid(row=0, column=0, padx=(0, 4), sticky='nsew')
-        ctk.CTkLabel(c1, text=tr('Active bands and CA'), font=card_title, text_color=COLOR_TEXT_MUTED).pack(anchor='w', padx=12, pady=(6, 0))
-        self.lbl_bands = ctk.CTkLabel(c1, text='--', font=('Consolas', 13, 'bold'), text_color=COLOR_SUCCESS)
-        self.lbl_bands.pack(anchor='w', padx=12, pady=(2, 2))
-        self.lbl_hex = ctk.CTkLabel(c1, text=tr('Current lock: all bands (auto)'), font=('Segoe UI', 11), text_color=COLOR_TEXT_MUTED)
-        self.lbl_hex.pack(anchor='w', padx=12, pady=(0, 6))
+        ctk.CTkLabel(c1, text=tr('Active bands and CA'), font=card_title, text_color=COLOR_TEXT_MUTED).pack(anchor='w', padx=9, pady=(6, 0))
+        self.lbl_bands = ctk.CTkLabel(c1, text='--', font=(mono, 12, 'bold'), text_color=COLOR_SUCCESS)
+        self.lbl_bands.pack(anchor='w', padx=9, pady=(2, 2))
+        self.lbl_hex = ctk.CTkLabel(c1, text=tr('Current lock: all bands (auto)'), font=(ui, 10), text_color=COLOR_TEXT_MUTED)
+        self.lbl_hex.pack(anchor='w', padx=9, pady=(0, 6))
 
-        c2 = ctk.CTkFrame(cards_row, corner_radius=10, fg_color=COLOR_CARD)
+        c2 = ctk.CTkFrame(cards_row, corner_radius=10, fg_color=COLOR_CARD, border_width=1, border_color=COLOR_BORDER)
         c2.grid(row=0, column=1, padx=4, sticky='nsew')
-        ctk.CTkLabel(c2, text=tr('Signal strength and quality'), font=card_title, text_color=COLOR_TEXT_MUTED).pack(anchor='w', padx=12, pady=(6, 0))
-        self.lbl_4g = ctk.CTkLabel(c2, text='4G RSRP: -- | SINR: -- | RSRQ: --', font=('Consolas', 12, 'bold'), text_color=COLOR_TEXT_MAIN)
-        self.lbl_4g.pack(anchor='w', padx=12, pady=(2, 2))
-        self.lbl_5g = ctk.CTkLabel(c2, text='5G NR: -- | SINR: --', font=('Consolas', 12, 'bold'), text_color='#38bdf8')
-        self.lbl_5g.pack(anchor='w', padx=12, pady=(0, 6))
+        ctk.CTkLabel(c2, text=tr('Signal strength and quality'), font=card_title, text_color=COLOR_TEXT_MUTED).pack(anchor='w', padx=9, pady=(6, 0))
+        self.lbl_4g = ctk.CTkLabel(c2, text='4G: -- | SINR:-- | RSRQ:--', font=metric_font, text_color=COLOR_TEXT_MAIN)
+        self.lbl_4g.pack(anchor='w', padx=9, pady=(2, 2))
+        self.lbl_5g = ctk.CTkLabel(c2, text='5G: -- | SINR:--', font=metric_font, text_color=COLOR_5G)
+        self.lbl_5g.pack(anchor='w', padx=9, pady=(0, 6))
 
-        c3 = ctk.CTkFrame(cards_row, corner_radius=10, fg_color=COLOR_CARD)
+        c3 = ctk.CTkFrame(cards_row, corner_radius=10, fg_color=COLOR_CARD, border_width=1, border_color=COLOR_BORDER)
         c3.grid(row=0, column=2, padx=4, sticky='nsew')
-        ctk.CTkLabel(c3, text=tr('Cell and congestion'), font=card_title, text_color=COLOR_TEXT_MUTED).pack(anchor='w', padx=12, pady=(6, 0))
-        self.lbl_cell = ctk.CTkLabel(c3, text='Cell: -- | PCI: -- | EARFCN: --', font=('Consolas', 12, 'bold'), text_color=COLOR_TEXT_MAIN)
-        self.lbl_cell.pack(anchor='w', padx=12, pady=(2, 2))
-        self.lbl_congestion = ctk.CTkLabel(c3, text=tr('Waiting for tower data...'), font=card_title, text_color=COLOR_TEXT_MUTED)
-        self.lbl_congestion.pack(anchor='w', padx=12, pady=(0, 6))
+        ctk.CTkLabel(c3, text=tr('Cell and congestion'), font=card_title, text_color=COLOR_TEXT_MUTED).pack(anchor='w', padx=9, pady=(6, 0))
+        self.lbl_cell = ctk.CTkLabel(c3, text='Cell: -- | PCI:-- | EARFCN:--', font=metric_font, text_color=COLOR_TEXT_MAIN)
+        self.lbl_cell.pack(anchor='w', padx=9, pady=(2, 2))
+        self.lbl_congestion = ctk.CTkLabel(c3, text=tr('Waiting for tower data...'), font=(ui, 10, 'bold'), text_color=COLOR_TEXT_MUTED)
+        self.lbl_congestion.pack(anchor='w', padx=9, pady=(0, 6))
 
-        c4 = ctk.CTkFrame(cards_row, corner_radius=10, fg_color=COLOR_CARD)
+        c4 = ctk.CTkFrame(cards_row, corner_radius=10, fg_color=COLOR_CARD, border_width=1, border_color=COLOR_BORDER)
         c4.grid(row=0, column=3, padx=(4, 0), sticky='nsew')
-        ctk.CTkLabel(c4, text=tr('Line quality'), font=card_title, text_color=COLOR_TEXT_MUTED).pack(anchor='w', padx=12, pady=(6, 0))
-        self.lbl_quality = ctk.CTkLabel(c4, text=tr('Waiting for the router...'), font=bold, text_color=COLOR_TEXT_MUTED)
-        self.lbl_quality.pack(anchor='w', padx=12, pady=(2, 4))
+        ctk.CTkLabel(c4, text=tr('Line quality'), font=card_title, text_color=COLOR_TEXT_MUTED).pack(anchor='w', padx=9, pady=(6, 0))
+        self.lbl_quality = ctk.CTkLabel(c4, text=tr('Waiting for the router...'), font=(ui, 11, 'bold'), text_color=COLOR_TEXT_MUTED)
+        self.lbl_quality.pack(anchor='w', padx=9, pady=(2, 4))
         q_btns = ctk.CTkFrame(c4, fg_color='transparent')
         q_btns.pack(fill='x', padx=8, pady=(0, 6))
-        ctk.CTkButton(q_btns, text=tr('Refresh'), width=85, height=24, fg_color=COLOR_CARD_ALT, hover_color=COLOR_ACCENT,
+        ctk.CTkButton(q_btns, text=tr('Refresh'), width=75, height=24, fg_color=COLOR_CARD_ALT, hover_color=COLOR_ACCENT,
                       font=card_title, command=self.refresh_signal).pack(side='left', expand=True, fill='x', padx=(0, 3))
-        ctk.CTkButton(q_btns, text=tr('Reconnect'), width=85, height=24, fg_color='#0f766e', hover_color='#115e59',
-                      font=card_title, command=self.manual_flush_and_reattach).pack(side='left', expand=True, fill='x', padx=(3, 0))
+        self.btn_reconnect = ctk.CTkButton(q_btns, text=tr('Reconnect'), width=75, height=24, fg_color='#0f766e', hover_color='#115e59',
+                                           font=card_title, command=self.manual_flush_and_reattach)
+        self.btn_reconnect.pack(side='left', expand=True, fill='x', padx=(3, 0))
+        self._task_buttons.append(self.btn_reconnect)
+
+        self.rf_detail_bar = ctk.CTkFrame(self, corner_radius=8, fg_color=COLOR_CARD,
+                                          border_width=1, border_color=COLOR_BORDER, height=28)
+        self.rf_detail_bar.pack(pady=(0, 2), padx=14, fill='x')
+        self.lbl_tech_badge = ctk.CTkLabel(self.rf_detail_bar, text='', font=(mono, 10, 'bold'),
+                                           fg_color='transparent', text_color=COLOR_5G, corner_radius=6, padx=6)
+        self.lbl_tech_badge.pack(side='left', padx=(8, 4), pady=3)
+        self.lbl_rf_detail = ctk.CTkLabel(self.rf_detail_bar, text='', font=(mono, 10, 'bold'),
+                                          text_color=COLOR_LTE)
+        self.lbl_rf_detail.pack(side='left', padx=(2, 8), pady=3)
+        self.lbl_busy_status = ctk.CTkLabel(self.rf_detail_bar, text='', font=(ui, 11, 'bold'),
+                                            text_color=COLOR_WARN)
+        self.lbl_busy_status.pack(side='right', padx=10, pady=3)
 
         self.tabs = ctk.CTkTabview(
             self, height=380, corner_radius=12, fg_color=COLOR_CARD,
+            border_width=1, border_color=COLOR_BORDER,
             segmented_button_fg_color=COLOR_BG,
+            segmented_button_unselected_color=COLOR_CARD_ALT,
+            segmented_button_unselected_hover_color=COLOR_SURFACE_MUTED,
             segmented_button_selected_color=COLOR_ACCENT,
             segmented_button_selected_hover_color=COLOR_ACCENT_HOVER,
         )
@@ -413,7 +794,8 @@ class RouterLockApp(ctk.CTk):
         threading.Thread(target=self._ca_keepalive_worker, daemon=True).start()
         self.start_watchdogs_thread()
 
-        log_frame = ctk.CTkFrame(self, corner_radius=12, fg_color=COLOR_CARD)
+        log_frame = ctk.CTkFrame(self, corner_radius=12, fg_color=COLOR_CARD,
+                                 border_width=1, border_color=COLOR_BORDER)
         log_frame.pack(pady=(4, 10), padx=14, fill='both', expand=True)
 
         log_header = ctk.CTkFrame(log_frame, fg_color='transparent')
@@ -422,11 +804,12 @@ class RouterLockApp(ctk.CTk):
         ctk.CTkButton(log_header, text=tr('Clear log'), width=85, height=22, fg_color=COLOR_CARD_ALT, font=card_title,
                       command=lambda: self.log_box.delete('1.0', 'end')).pack(side='right')
 
-        self.log_box = ctk.CTkTextbox(log_frame, font=('Consolas', 12), fg_color='#090d16', text_color='#e2e8f0',
+        self.log_box = ctk.CTkTextbox(log_frame, font=(mono, 11), fg_color=COLOR_LOG_BG, text_color='#E2E8F0',
+                                      border_width=1, border_color=COLOR_BORDER,
                                       activate_scrollbars=True, wrap='word')
         self.log_box.pack(padx=12, pady=(2, 8), fill='both', expand=True)
         self.log(tr('Ready ({version}). Pick your router model, type its password and press Connect.', version=__version__))
-        self.log(tr('Note: DS1 Router Lock has only been tested on Saudi networks. Band presets and results may differ with other carriers.'))
+        self.log(tr('Note: Mawja has only been tested on Saudi networks. Band presets and results may differ with other carriers.'))
 
     def _paste_password_btn(self):
         try:
@@ -440,38 +823,44 @@ class RouterLockApp(ctk.CTk):
     # ------------------------------------------------------------------ tabs
 
     def _build_tab_bands(self):
-        bold = ('Segoe UI', 12, 'bold')
-        box1 = ctk.CTkFrame(self.tab_bands, corner_radius=10, fg_color=COLOR_CARD_ALT)
+        ui, mono = self.ui_font, self.mono_font
+        bold = (ui, 12, 'bold')
+        box1 = ctk.CTkFrame(self.tab_bands, corner_radius=10, fg_color=COLOR_CARD_ALT,
+                            border_width=1, border_color=COLOR_BORDER)
         box1.pack(fill='x', padx=8, pady=(6, 6))
 
         hdr = ctk.CTkFrame(box1, fg_color='transparent')
         hdr.pack(fill='x', padx=12, pady=(8, 4))
         ctk.CTkLabel(hdr, text=tr('Manual band lock: tick the bands you want to combine, then press Lock'),
-                     font=('Segoe UI', 13, 'bold'), text_color=COLOR_TEXT_MAIN).pack(side='left')
-        ctk.CTkButton(hdr, text=tr('Clear all'), width=110, height=24, font=('Segoe UI', 11, 'bold'), fg_color='#334155',
+                     font=(ui, 13, 'bold'), text_color=COLOR_TEXT_MAIN).pack(side='left')
+        ctk.CTkButton(hdr, text=tr('Clear all'), width=110, height=24, font=(ui, 11, 'bold'), fg_color=COLOR_SURFACE_MUTED,
                       command=self.clear_checkboxes).pack(side='right')
 
         row_4g = ctk.CTkFrame(box1, fg_color='transparent')
         row_4g.pack(fill='x', padx=12, pady=4)
-        ctk.CTkLabel(row_4g, text=tr('4G (LTE):'), font=bold, width=85, anchor='w', text_color=COLOR_SUCCESS).pack(side='left')
+        ctk.CTkLabel(row_4g, text=tr('4G (LTE):'), font=bold, width=85, anchor='w', text_color=COLOR_LTE).pack(side='left')
         for label, number in INDIVIDUAL_4G_BANDS.items():
             var = ctk.IntVar(value=0)
             self.chk_4g_vars[number] = var
             ctk.CTkCheckBox(row_4g, text=label, variable=var, width=82, checkbox_width=18, checkbox_height=18,
-                            font=('Consolas', 11)).pack(side='left', padx=3)
+                            font=(mono, 10)).pack(side='left', padx=3)
 
         row_5g = ctk.CTkFrame(box1, fg_color='transparent')
         row_5g.pack(fill='x', padx=12, pady=(4, 10))
-        ctk.CTkLabel(row_5g, text=tr('5G (NR):'), font=bold, width=85, anchor='w', text_color='#38bdf8').pack(side='left')
+        ctk.CTkLabel(row_5g, text=tr('5G (NR):'), font=bold, width=85, anchor='w', text_color=COLOR_5G).pack(side='left')
         for label, number in INDIVIDUAL_5G_BANDS.items():
             var = ctk.IntVar(value=0)
             self.chk_5g_vars[number] = var
             ctk.CTkCheckBox(row_5g, text=label, variable=var, width=62, checkbox_width=18, checkbox_height=18,
-                            font=('Consolas', 11, 'bold')).pack(side='left', padx=3)
-        ctk.CTkButton(row_5g, text=tr('Lock selected bands'), width=210, height=32, fg_color=COLOR_SUCCESS,
-                      hover_color=COLOR_SUCCESS_HOVER, font=bold, command=self.lock_custom_checkboxes).pack(side='right', padx=6)
+                            font=(mono, 10, 'bold')).pack(side='left', padx=3)
+        self.btn_lock_custom = ctk.CTkButton(row_5g, text=tr('Lock selected bands'), width=210, height=32,
+                                             fg_color=COLOR_SUCCESS, hover_color=COLOR_SUCCESS_HOVER,
+                                             font=bold, command=self.lock_custom_checkboxes)
+        self.btn_lock_custom.pack(side='right', padx=6)
+        self._task_buttons.append(self.btn_lock_custom)
 
-        box2 = ctk.CTkFrame(self.tab_bands, corner_radius=10, fg_color=COLOR_CARD_ALT)
+        box2 = ctk.CTkFrame(self.tab_bands, corner_radius=10, fg_color=COLOR_CARD_ALT,
+                            border_width=1, border_color=COLOR_BORDER)
         box2.pack(fill='x', padx=8, pady=6)
 
         p_row = ctk.CTkFrame(box2, fg_color='transparent')
@@ -479,16 +868,18 @@ class RouterLockApp(ctk.CTk):
 
         ctk.CTkLabel(p_row, text=tr('Preset:'), font=bold).pack(side='left', padx=4)
         self.preset_names = {f'{bands}  —  {tr(desc)}': (bands, mask) for bands, mask, desc in BAND_PRESETS}
-        self.band_combo = ctk.CTkComboBox(p_row, values=list(self.preset_names), width=350, font=('Segoe UI', 12))
+        self.band_combo = ctk.CTkComboBox(p_row, values=list(self.preset_names), width=350, font=(ui, 12), state='readonly')
         self.band_combo.pack(side='left', padx=4)
 
         ctk.CTkLabel(p_row, text=tr('Network mode:'), font=bold).pack(side='left', padx=(10, 4))
         self.mode_names = {f'{code}  —  {tr(desc)}': code for code, desc in NETWORK_MODES}
-        self.mode_combo = ctk.CTkComboBox(p_row, values=list(self.mode_names), width=210, font=('Segoe UI', 12))
+        self.mode_combo = ctk.CTkComboBox(p_row, values=list(self.mode_names), width=210, font=(ui, 12), state='readonly')
         self.mode_combo.pack(side='left', padx=4)
 
-        ctk.CTkButton(p_row, text=tr('Apply preset'), width=170, height=32, fg_color=COLOR_ACCENT,
-                      hover_color=COLOR_ACCENT_HOVER, font=bold, command=self.manual_preset_lock).pack(side='left', padx=10)
+        self.btn_apply_preset = ctk.CTkButton(p_row, text=tr('Apply preset'), width=170, height=32, fg_color=COLOR_ACCENT,
+                                              hover_color=COLOR_ACCENT_HOVER, font=bold, command=self.manual_preset_lock)
+        self.btn_apply_preset.pack(side='left', padx=10)
+        self._task_buttons.append(self.btn_apply_preset)
 
         sw_row = ctk.CTkFrame(box2, fg_color='transparent')
         sw_row.pack(fill='x', padx=12, pady=(0, 10))
@@ -504,15 +895,88 @@ class RouterLockApp(ctk.CTk):
             self.ca_force_switch.select()
         self.ca_force_switch.pack(side='left', padx=20)
 
-        ca_box = ctk.CTkFrame(self.tab_bands, corner_radius=10, fg_color=COLOR_CARD_ALT)
+        ca_box = ctk.CTkFrame(self.tab_bands, corner_radius=10, fg_color=COLOR_CARD_ALT,
+                              border_width=1, border_color=COLOR_BORDER)
         ca_box.pack(fill='x', padx=8, pady=6)
         ca_row = ctk.CTkFrame(ca_box, fg_color='transparent')
-        ca_row.pack(fill='x', padx=12, pady=10)
-        ctk.CTkButton(ca_row, text=tr('Test real CA and pick the best 4G + 5G'), width=330, height=34,
-                      fg_color='#7c3aed', hover_color='#6d28d9', font=bold, command=self.run_ca_test).pack(side='left', padx=6)
+        ca_row.pack(fill='x', padx=12, pady=(8, 4))
+        self.btn_ca_test = ctk.CTkButton(ca_row, text=tr('Test real CA and pick the best 4G + 5G'), width=330, height=32,
+                                         fg_color='#7c3aed', hover_color='#6d28d9', font=bold, command=self.run_ca_test)
+        self.btn_ca_test.pack(side='left', padx=6)
+        self._task_buttons.append(self.btn_ca_test)
         self.lbl_ca_result = ctk.CTkLabel(ca_row, text=tr('Checks whether your line really gets CA and locks the best band of each generation'),
-                                          font=('Segoe UI', 11, 'bold'), text_color=COLOR_TEXT_MUTED)
+                                          font=(ui, 11, 'bold'), text_color=COLOR_TEXT_MUTED)
         self.lbl_ca_result.pack(side='left', padx=10)
+
+        scan_row = ctk.CTkFrame(ca_box, fg_color='transparent')
+        scan_row.pack(fill='x', padx=12, pady=(2, 8))
+        self.btn_scan_4g = ctk.CTkButton(scan_row, text=tr('Native 4G band scan'), width=165, height=28,
+                                         fg_color='#0284c7', hover_color='#0369a1', font=bold,
+                                         command=lambda: self.run_native_band_scan('4g'))
+        self.btn_scan_4g.pack(side='left', padx=(6, 4))
+        self.btn_scan_5g = ctk.CTkButton(scan_row, text=tr('Native 5G band scan'), width=165, height=28,
+                                         fg_color='#0f766e', hover_color='#115e59', font=bold,
+                                         command=lambda: self.run_native_band_scan('5g'))
+        self.btn_scan_5g.pack(side='left', padx=(0, 8))
+        self._task_buttons.extend([self.btn_scan_4g, self.btn_scan_5g])
+        self.lbl_native_scan = ctk.CTkLabel(scan_row, text='', font=(mono, 10), text_color=COLOR_TEXT_MUTED)
+        self.lbl_native_scan.pack(side='left', padx=6)
+
+    def run_native_band_scan(self, target='4g'):
+        """User-initiated native DEV2_LTE_BAND_SEARCH scan (TP-Link NX600 only)."""
+        if self.active_engine != 'tplink':
+            self.log(tr('Native router band scan is only supported on TP-Link NX600 routers.'))
+            return
+        if self.is_running_task:
+            return
+        label = target.upper()
+
+        def _task():
+            self._set_task_busy(True, tr('Scanning {target} bands...', target=label))
+            try:
+                self.log(tr('Starting native {target} band scan on the router...', target=label))
+                if hasattr(self, 'lbl_native_scan'):
+                    self.ui_call(self.lbl_native_scan.configure,
+                                 text=tr('Starting native {target} band scan on the router...', target=label),
+                                 text_color=COLOR_WARN)
+
+                def _progress(attempt, total, status):
+                    if hasattr(self, 'lbl_native_scan'):
+                        self.ui_call(self.lbl_native_scan.configure,
+                                     text=f'{label} scan: {status} ({attempt}/{total})',
+                                     text_color=COLOR_WARN)
+
+                result = self.tplink_client.scan_native_bands(target=target, on_progress=_progress)
+                bands = result.get('bands', [])
+                if bands:
+                    tokens = []
+                    for entry in bands:
+                        tok = entry['band']
+                        if entry.get('current_isp'):
+                            tok = f"{tok} ({tr('current ISP')})"
+                        tokens.append(tok)
+                        op_info = f" | {entry['operator']} ({entry['plmn']})" if entry.get('operator') or entry.get('plmn') else ''
+                        isp_tag = f" [{tr('current ISP')}]" if entry.get('current_isp') else ''
+                        self.log(f"   {entry['band']}{op_info}{isp_tag}")
+                    summary = tr('Native {target} band scan found {count} band(s): {bands}',
+                                 target=label, count=len(bands), bands=', '.join(tokens))
+                    self.log(summary)
+                    if hasattr(self, 'lbl_native_scan'):
+                        self.ui_call(self.lbl_native_scan.configure, text=summary, text_color=COLOR_SUCCESS)
+                else:
+                    msg = tr('Native {target} band scan returned no bands.', target=label)
+                    self.log(msg)
+                    if hasattr(self, 'lbl_native_scan'):
+                        self.ui_call(self.lbl_native_scan.configure, text=msg, text_color=COLOR_WARN)
+            except Exception as e:
+                err_msg = tr('Native band scan failed: {error}', error=e)
+                self.log(err_msg)
+                if hasattr(self, 'lbl_native_scan'):
+                    self.ui_call(self.lbl_native_scan.configure, text=err_msg, text_color=COLOR_DANGER)
+            finally:
+                self._set_task_busy(False)
+
+        threading.Thread(target=_task, daemon=True).start()
 
     def run_ca_test(self):
         if self.active_engine != 'tplink':
@@ -528,7 +992,7 @@ class RouterLockApp(ctk.CTk):
                 return -999
 
         def _task():
-            self.is_running_task = True
+            self._set_task_busy(True, tr('Testing CA...'))
             try:
                 self.log('=' * 60)
                 self.log(tr('Starting the CA test: reading the bands your carrier offers...'))
@@ -556,7 +1020,7 @@ class RouterLockApp(ctk.CTk):
                         with self.api_lock:
                             cells = self.tplink_client.get_connected_cells()
                         for c in cells:
-                            if c['nt'] == 3 and _dbm(c['rsrp']) > best_r:
+                            if c['nt'] in (3, 7) and _dbm(c['rsrp']) > best_r:
                                 best_r = _dbm(c['rsrp'])
                         if best_r > -999:
                             break
@@ -580,7 +1044,7 @@ class RouterLockApp(ctk.CTk):
                 time.sleep(2)
                 with self.api_lock:
                     cells = self.tplink_client.get_connected_cells()
-                n4 = sum(1 for c in cells if c['nt'] == 3)
+                n4 = sum(1 for c in cells if c['nt'] in (3, 7))
                 n5 = sum(1 for c in cells if c['nt'] == 8)
 
                 ca4 = tr('available ✓') if n4 >= 2 else tr('not available (the tower gives a single 4G carrier)')
@@ -594,70 +1058,82 @@ class RouterLockApp(ctk.CTk):
                 color = COLOR_SUCCESS if (n4 >= 2 or n5 >= 1) else COLOR_WARN
                 self.ui_call(self.lbl_ca_result.configure, text=summary, text_color=color)
                 self.refresh_signal()
+            except Exception as e:
+                self.log(tr('Error: {error}', error=e))
+                self._report_background_error(e)
             finally:
-                self.is_running_task = False
+                self._set_task_busy(False)
 
         threading.Thread(target=_task, daemon=True).start()
 
     def _build_tab_sector(self):
+        ui, mono = self.ui_font, self.mono_font
         container = ctk.CTkFrame(self.tab_sector, fg_color='transparent')
         container.pack(fill='both', expand=True, padx=6, pady=4)
 
-        radar_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT)
+        radar_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT,
+                                 border_width=1, border_color=COLOR_BORDER)
         radar_box.pack(side='left', fill='both', expand=True, padx=(0, 5))
 
-        ctk.CTkLabel(radar_box, text=tr('Tower scan: distance and congestion per band'), font=('Segoe UI', 14, 'bold'),
+        ctk.CTkLabel(radar_box, text=tr('Tower scan: distance and congestion per band'), font=(ui, 14, 'bold'),
                      text_color=COLOR_TEXT_MAIN).pack(pady=(12, 4))
         ctk.CTkLabel(radar_box, text=tr('Tries each band available where you are, measures distance and congestion\n'
                                         'and ranks the free, fast bands from best to worst'),
-                     font=('Segoe UI', 12), text_color=COLOR_TEXT_MUTED).pack(pady=4)
-        ctk.CTkButton(radar_box, text=tr('Scan towers and find uncongested bands'), width=320, height=38,
-                      fg_color=COLOR_ACCENT, hover_color=COLOR_ACCENT_HOVER, font=('Segoe UI', 13, 'bold'),
-                      command=self.scan_towers).pack(pady=14)
+                     font=(ui, 12), text_color=COLOR_TEXT_MUTED).pack(pady=4)
+        self.btn_scan_towers = ctk.CTkButton(radar_box, text=tr('Scan towers and find uncongested bands'), width=320, height=38,
+                                             fg_color=COLOR_ACCENT, hover_color=COLOR_ACCENT_HOVER, font=(ui, 13, 'bold'),
+                                             command=self.scan_towers)
+        self.btn_scan_towers.pack(pady=14)
+        self._task_buttons.append(self.btn_scan_towers)
         self.lbl_radar_best = ctk.CTkLabel(radar_box, text=tr('The result shows up here and in the log below'),
-                                           font=('Segoe UI', 12, 'bold'), text_color=COLOR_SUCCESS)
+                                           font=(ui, 12, 'bold'), text_color=COLOR_SUCCESS)
         self.lbl_radar_best.pack(pady=6)
 
-        sector_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT)
+        sector_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT,
+                                  border_width=1, border_color=COLOR_BORDER)
         sector_box.pack(side='right', fill='both', expand=True, padx=(5, 0))
 
-        ctk.CTkLabel(sector_box, text=tr('Cell lock (stop the router hopping between cells)'), font=('Segoe UI', 14, 'bold'),
-                     text_color='#38bdf8').pack(pady=(12, 4))
+        ctk.CTkLabel(sector_box, text=tr('Cell lock (stop the router hopping between cells)'), font=(ui, 14, 'bold'),
+                     text_color=COLOR_5G).pack(pady=(12, 4))
         ctk.CTkLabel(sector_box, text=tr("If the router keeps switching between a busy cell and a fast one,\n"
                                          "lock it to the fast cell's PCI and channel so it stays there"),
-                     font=('Segoe UI', 12), text_color=COLOR_TEXT_MUTED).pack(pady=2)
+                     font=(ui, 12), text_color=COLOR_TEXT_MUTED).pack(pady=2)
 
         inp_row = ctk.CTkFrame(sector_box, fg_color='transparent')
         inp_row.pack(pady=10)
-        ctk.CTkLabel(inp_row, text='PCI:', font=('Consolas', 12, 'bold')).pack(side='left', padx=4)
-        self.pci_entry = ctk.CTkEntry(inp_row, width=90, font=('Consolas', 12), justify='center', placeholder_text='142')
+        ctk.CTkLabel(inp_row, text='PCI:', font=(mono, 12, 'bold')).pack(side='left', padx=4)
+        self.pci_entry = ctk.CTkEntry(inp_row, width=90, font=(mono, 12), justify='center', placeholder_text='142',
+                                      border_color=COLOR_BORDER)
         self.pci_entry.pack(side='left', padx=4)
-        ctk.CTkLabel(inp_row, text='EARFCN:', font=('Consolas', 12, 'bold')).pack(side='left', padx=4)
-        self.earfcn_entry = ctk.CTkEntry(inp_row, width=110, font=('Consolas', 12), justify='center', placeholder_text='1650')
+        ctk.CTkLabel(inp_row, text='EARFCN:', font=(mono, 12, 'bold')).pack(side='left', padx=4)
+        self.earfcn_entry = ctk.CTkEntry(inp_row, width=110, font=(mono, 12), justify='center', placeholder_text='1650',
+                                         border_color=COLOR_BORDER)
         self.earfcn_entry.pack(side='left', padx=4)
-        ctk.CTkButton(inp_row, text=tr('Use current cell'), width=135, height=28, fg_color='#334155', hover_color=COLOR_ACCENT,
-                      font=('Segoe UI', 11, 'bold'), command=self.fill_current_sector_info).pack(side='left', padx=6)
+        ctk.CTkButton(inp_row, text=tr('Use current cell'), width=135, height=28, fg_color=COLOR_SURFACE_MUTED, hover_color=COLOR_ACCENT,
+                      font=(ui, 11, 'bold'), command=self.fill_current_sector_info).pack(side='left', padx=6)
 
         sec_btns = ctk.CTkFrame(sector_box, fg_color='transparent')
         sec_btns.pack(pady=8)
         ctk.CTkButton(sec_btns, text=tr('Lock to this cell'), width=210, height=34, fg_color=COLOR_SUCCESS,
-                      hover_color=COLOR_SUCCESS_HOVER, font=('Segoe UI', 12, 'bold'),
+                      hover_color=COLOR_SUCCESS_HOVER, font=(ui, 12, 'bold'),
                       command=lambda: self.apply_sector_lock(enable=True)).pack(side='left', padx=5)
         ctk.CTkButton(sec_btns, text=tr('Remove cell lock'), width=155, height=34, fg_color=COLOR_DANGER,
-                      font=('Segoe UI', 12, 'bold'), command=lambda: self.apply_sector_lock(enable=False)).pack(side='left', padx=5)
+                      font=(ui, 12, 'bold'), command=lambda: self.apply_sector_lock(enable=False)).pack(side='left', padx=5)
 
     def _build_tab_speed(self):
-        bold = ('Segoe UI', 12, 'bold')
+        ui, mono = self.ui_font, self.mono_font
+        bold = (ui, 12, 'bold')
         container = ctk.CTkFrame(self.tab_speed, fg_color='transparent')
         container.pack(fill='both', expand=True, padx=6, pady=4)
 
-        spd_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT)
+        spd_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT,
+                               border_width=1, border_color=COLOR_BORDER)
         spd_box.pack(side='left', fill='both', expand=True, padx=(0, 5))
-        ctk.CTkLabel(spd_box, text=tr('Multi-stream speed test and ping under load'), font=('Segoe UI', 14, 'bold')).pack(pady=(10, 4))
+        ctk.CTkLabel(spd_box, text=tr('Multi-stream speed test and ping under load'), font=(ui, 14, 'bold')).pack(pady=(10, 4))
 
-        res_cards = ctk.CTkFrame(spd_box, fg_color=COLOR_BG, corner_radius=8)
+        res_cards = ctk.CTkFrame(spd_box, fg_color=COLOR_BG, corner_radius=8, border_width=1, border_color=COLOR_BORDER)
         res_cards.pack(fill='x', padx=14, pady=6)
-        self.lbl_live_speed = ctk.CTkLabel(res_cards, text='0.0 Mbps', font=('Consolas', 19, 'bold'), text_color=COLOR_SUCCESS)
+        self.lbl_live_speed = ctk.CTkLabel(res_cards, text='0.0 Mbps', font=(mono, 19, 'bold'), text_color=COLOR_SUCCESS)
         self.lbl_live_speed.pack(pady=(8, 2))
         self.lbl_live_ping_load = ctk.CTkLabel(res_cards, text=tr('Press a button below to measure real speed or ping under load'),
                                                font=bold, text_color=COLOR_TEXT_MUTED)
@@ -669,32 +1145,42 @@ class RouterLockApp(ctk.CTk):
 
         s_btns = ctk.CTkFrame(spd_box, fg_color='transparent')
         s_btns.pack(pady=8)
-        ctk.CTkButton(s_btns, text=tr('Run full speed test'), width=225, height=36, fg_color=COLOR_ACCENT,
-                      hover_color=COLOR_ACCENT_HOVER, font=bold, command=self.run_single_accurate_speedtest).pack(side='left', padx=5)
-        ctk.CTkButton(s_btns, text=tr('Test ping under load (bufferbloat)'), width=235, height=36, fg_color='#0f766e',
-                      hover_color='#115e59', font=bold, command=self.run_bufferbloat_test).pack(side='left', padx=5)
+        self.btn_speed_full = ctk.CTkButton(s_btns, text=tr('Run full speed test'), width=225, height=36, fg_color=COLOR_ACCENT,
+                                            hover_color=COLOR_ACCENT_HOVER, font=bold, command=self.run_single_accurate_speedtest)
+        self.btn_speed_full.pack(side='left', padx=5)
+        self.btn_speed_bloat = ctk.CTkButton(s_btns, text=tr('Test ping under load (bufferbloat)'), width=235, height=36,
+                                             fg_color='#0f766e', hover_color='#115e59', font=bold, command=self.run_bufferbloat_test)
+        self.btn_speed_bloat.pack(side='left', padx=5)
+        self._task_buttons.extend([self.btn_speed_full, self.btn_speed_bloat])
 
-        auto_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT)
+        auto_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT,
+                                border_width=1, border_color=COLOR_BORDER)
         auto_box.pack(side='right', fill='both', expand=True, padx=(5, 0))
-        ctk.CTkLabel(auto_box, text=tr('Auto optimizer: find the best band for you'), font=('Segoe UI', 14, 'bold'),
+        ctk.CTkLabel(auto_box, text=tr('Auto optimizer: find the best band for you'), font=(ui, 14, 'bold'),
                      text_color=COLOR_WARN).pack(pady=(12, 4))
         ctk.CTkLabel(auto_box, text=tr('Ping server for gaming tests:'), font=bold).pack(pady=(6, 2))
-        self.ping_server_combo = ctk.CTkComboBox(auto_box, values=list(PING_SERVERS.keys()), width=320, font=('Segoe UI', 12))
+        self.ping_server_combo = ctk.CTkComboBox(auto_box, values=list(PING_SERVERS.keys()), width=320,
+                                                 font=(ui, 12), state='readonly')
         self.ping_server_combo.pack(pady=4)
-        ctk.CTkButton(auto_box, text=tr('Find and lock the most stable band for gaming'), width=340, height=38,
-                      fg_color='#7c3aed', hover_color='#6d28d9', font=bold, command=self.start_ping_benchmark).pack(pady=8)
-        ctk.CTkButton(auto_box, text=tr('Find and lock the fastest band for downloads'), width=340, height=38,
-                      fg_color=COLOR_SUCCESS, hover_color=COLOR_SUCCESS_HOVER, font=bold,
-                      command=self.start_speed_benchmark).pack(pady=6)
+        self.btn_opt_ping = ctk.CTkButton(auto_box, text=tr('Find and lock the most stable band for gaming'), width=340, height=38,
+                                          fg_color='#7c3aed', hover_color='#6d28d9', font=bold, command=self.start_ping_benchmark)
+        self.btn_opt_ping.pack(pady=8)
+        self.btn_opt_speed = ctk.CTkButton(auto_box, text=tr('Find and lock the fastest band for downloads'), width=340, height=38,
+                                           fg_color=COLOR_SUCCESS, hover_color=COLOR_SUCCESS_HOVER, font=bold,
+                                           command=self.start_speed_benchmark)
+        self.btn_opt_speed.pack(pady=6)
+        self._task_buttons.extend([self.btn_opt_ping, self.btn_opt_speed])
 
     def _build_tab_guards(self):
-        bold = ('Segoe UI', 12, 'bold')
+        ui, mono = self.ui_font, self.mono_font
+        bold = (ui, 12, 'bold')
         container = ctk.CTkFrame(self.tab_guards, fg_color='transparent')
         container.pack(fill='both', expand=True, padx=6, pady=4)
 
-        g_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT)
+        g_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT,
+                             border_width=1, border_color=COLOR_BORDER)
         g_box.pack(side='left', fill='both', expand=True, padx=(0, 5))
-        ctk.CTkLabel(g_box, text=tr('Guards and gateway hunter'), font=('Segoe UI', 14, 'bold'),
+        ctk.CTkLabel(g_box, text=tr('Guards and gateway hunter'), font=(ui, 14, 'bold'),
                      text_color=COLOR_TEXT_MAIN).pack(pady=(8, 4))
 
         w_row1 = ctk.CTkFrame(g_box, fg_color='transparent')
@@ -716,26 +1202,29 @@ class RouterLockApp(ctk.CTk):
         self.ping_wd_switch = ctk.CTkSwitch(w_row3, text=tr('Ping guard: reconnect when ping goes above (ms):'),
                                             font=bold, command=self.toggle_ping_watchdog)
         self.ping_wd_switch.pack(side='left')
-        self.ping_wd_limit = ctk.CTkEntry(w_row3, width=60, font=('Consolas', 12), justify='center')
+        self.ping_wd_limit = ctk.CTkEntry(w_row3, width=60, font=(mono, 12), justify='center', border_color=COLOR_BORDER)
         self.ping_wd_limit.insert(0, '130')
         self.ping_wd_limit.pack(side='left', padx=6)
 
-        hunt_frame = ctk.CTkFrame(g_box, corner_radius=8, fg_color=COLOR_BG)
+        hunt_frame = ctk.CTkFrame(g_box, corner_radius=8, fg_color=COLOR_BG, border_width=1, border_color=COLOR_BORDER)
         hunt_frame.pack(fill='x', padx=12, pady=(8, 6))
         ctk.CTkLabel(hunt_frame, text=tr('Gateway hunter: reconnect until you get the ping you want'),
-                     font=('Segoe UI', 11, 'bold'), text_color=COLOR_WARN).pack(pady=(6, 2))
+                     font=(ui, 11, 'bold'), text_color=COLOR_WARN).pack(pady=(6, 2))
         h_row = ctk.CTkFrame(hunt_frame, fg_color='transparent')
         h_row.pack(pady=(2, 8))
         ctk.CTkLabel(h_row, text=tr('Target ping below (ms):'), font=bold).pack(side='left', padx=4)
-        self.target_ping_entry = ctk.CTkEntry(h_row, width=65, font=('Consolas', 12), justify='center')
+        self.target_ping_entry = ctk.CTkEntry(h_row, width=65, font=(mono, 12), justify='center', border_color=COLOR_BORDER)
         self.target_ping_entry.insert(0, '45')
         self.target_ping_entry.pack(side='left', padx=6)
-        ctk.CTkButton(h_row, text=tr('Start hunting'), width=195, height=30, fg_color=COLOR_ACCENT,
-                      hover_color=COLOR_ACCENT_HOVER, font=bold, command=self.start_auto_ping_ip_hunter).pack(side='left', padx=6)
+        self.btn_hunt_gw = ctk.CTkButton(h_row, text=tr('Start hunting'), width=195, height=30, fg_color=COLOR_ACCENT,
+                                         hover_color=COLOR_ACCENT_HOVER, font=bold, command=self.start_auto_ping_ip_hunter)
+        self.btn_hunt_gw.pack(side='left', padx=6)
+        self._task_buttons.append(self.btn_hunt_gw)
 
-        align_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT)
+        align_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT,
+                                 border_width=1, border_color=COLOR_BORDER)
         align_box.pack(side='right', fill='both', expand=True, padx=(5, 0))
-        ctk.CTkLabel(align_box, text=tr('Live antenna alignment with sound'), font=('Segoe UI', 14, 'bold'),
+        ctk.CTkLabel(align_box, text=tr('Live antenna alignment with sound'), font=(ui, 14, 'bold'),
                      text_color=COLOR_SUCCESS).pack(pady=(8, 4))
 
         a_ctrl = ctk.CTkFrame(align_box, fg_color='transparent')
@@ -743,19 +1232,19 @@ class RouterLockApp(ctk.CTk):
         self.btn_align_toggle = ctk.CTkButton(a_ctrl, text=tr('Start live meter'), width=210, fg_color=COLOR_SUCCESS,
                                               hover_color=COLOR_SUCCESS_HOVER, font=bold, command=self.toggle_alignment_mode)
         self.btn_align_toggle.pack(side='left', padx=6)
-        self.chk_align_beep = ctk.CTkCheckBox(a_ctrl, text=tr('Sound'), font=('Segoe UI', 11, 'bold'),
+        self.chk_align_beep = ctk.CTkCheckBox(a_ctrl, text=tr('Sound'), font=(ui, 11, 'bold'),
                                               command=lambda: setattr(self, 'alignment_sound_on', bool(self.chk_align_beep.get())))
         self.chk_align_beep.select()
         self.chk_align_beep.pack(side='left', padx=6)
 
         bars = ctk.CTkFrame(align_box, fg_color='transparent')
         bars.pack(fill='x', padx=14, pady=4)
-        self.lbl_bar_rsrp = ctk.CTkLabel(bars, text='RSRP: -- dBm | Peak: -- dBm', font=('Consolas', 12, 'bold'))
+        self.lbl_bar_rsrp = ctk.CTkLabel(bars, text='RSRP: -- dBm | Peak: -- dBm', font=(mono, 11, 'bold'))
         self.lbl_bar_rsrp.pack(anchor='w')
         self.bar_rsrp = ctk.CTkProgressBar(bars, height=12, progress_color=COLOR_SUCCESS)
         self.bar_rsrp.set(0)
         self.bar_rsrp.pack(fill='x', pady=(2, 6))
-        self.lbl_bar_sinr = ctk.CTkLabel(bars, text='SINR: -- dB | Peak: -- dB', font=('Consolas', 12, 'bold'))
+        self.lbl_bar_sinr = ctk.CTkLabel(bars, text='SINR: -- dB | Peak: -- dB', font=(mono, 11, 'bold'))
         self.lbl_bar_sinr.pack(anchor='w')
         self.bar_sinr = ctk.CTkProgressBar(bars, height=12, progress_color=COLOR_WARN)
         self.bar_sinr.set(0)
@@ -764,25 +1253,27 @@ class RouterLockApp(ctk.CTk):
         ant_row = ctk.CTkFrame(align_box, fg_color='transparent')
         ant_row.pack(pady=4)
         self.antenna_names = {f'{name}  —  {tr(desc)}': code for name, code, desc in ANTENNA_MODES}
-        self.ant_combo = ctk.CTkComboBox(ant_row, values=list(self.antenna_names), width=230, font=('Segoe UI', 12))
+        self.ant_combo = ctk.CTkComboBox(ant_row, values=list(self.antenna_names), width=230, font=(ui, 12), state='readonly')
         self.ant_combo.pack(side='left', padx=4)
-        ctk.CTkButton(ant_row, text=tr('Apply antenna'), width=140, font=bold, fg_color='#334155',
+        ctk.CTkButton(ant_row, text=tr('Apply antenna'), width=140, font=bold, fg_color=COLOR_SURFACE_MUTED,
                       command=self.apply_antenna_mode).pack(side='left', padx=4)
 
     def _build_tab_gaming(self):
-        bold = ('Segoe UI', 12, 'bold')
+        ui, mono = self.ui_font, self.mono_font
+        bold = (ui, 12, 'bold')
         container = ctk.CTkFrame(self.tab_gaming, fg_color='transparent')
         container.pack(fill='both', expand=True, padx=6, pady=4)
 
-        left_g = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT)
+        left_g = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT,
+                              border_width=1, border_color=COLOR_BORDER)
         left_g.pack(side='left', fill='both', expand=True, padx=(0, 5))
-        ctk.CTkLabel(left_g, text=tr('Open gaming ports and tune Windows networking'), font=('Segoe UI', 13, 'bold'),
+        ctk.CTkLabel(left_g, text=tr('Open gaming ports and tune Windows networking'), font=(ui, 13, 'bold'),
                      text_color=COLOR_SUCCESS).pack(pady=(6, 2))
 
         dmz_r = ctk.CTkFrame(left_g, fg_color='transparent')
         dmz_r.pack(pady=2)
         ctk.CTkLabel(dmz_r, text=tr("Your PC's IP:"), font=bold).pack(side='left', padx=4)
-        self.dmz_ip_entry = ctk.CTkEntry(dmz_r, width=130, font=('Consolas', 12), justify='center')
+        self.dmz_ip_entry = ctk.CTkEntry(dmz_r, width=130, font=(mono, 12), justify='center', border_color=COLOR_BORDER)
         self.dmz_ip_entry.insert(0, local_ip_towards())
         self.dmz_ip_entry.pack(side='left', padx=4)
         ctk.CTkButton(dmz_r, text=tr('Open ports (DMZ)'), width=135, font=bold, fg_color=COLOR_SUCCESS,
@@ -791,93 +1282,102 @@ class RouterLockApp(ctk.CTk):
                       command=lambda: self.apply_gaming_nat(False)).pack(side='left', padx=2)
 
         self.dns_names = {f'{dns1 or "DHCP"}  —  {tr(desc)}': (dns1, dns2) for dns1, dns2, desc in DNS_PRESETS}
-        self.dns_preset_combo = ctk.CTkComboBox(left_g, values=list(self.dns_names), width=320, font=('Segoe UI', 12))
+        self.dns_preset_combo = ctk.CTkComboBox(left_g, values=list(self.dns_names), width=320, font=(ui, 12), state='readonly')
         self.dns_preset_combo.pack(pady=3)
         ctk.CTkButton(left_g, text=tr('Apply DNS and tune TCP for gaming'), width=320, height=32, font=bold,
                       fg_color=COLOR_ACCENT, command=self.apply_windows_dns_and_tcp).pack(pady=3)
 
-        pin_frame = ctk.CTkFrame(left_g, corner_radius=8, fg_color=COLOR_BG)
+        pin_frame = ctk.CTkFrame(left_g, corner_radius=8, fg_color=COLOR_BG, border_width=1, border_color=COLOR_BORDER)
         pin_frame.pack(fill='x', padx=8, pady=(6, 6))
         ctk.CTkLabel(pin_frame, text=tr('SIM PIN / PUK'), font=bold, text_color=COLOR_WARN).pack(pady=(6, 2))
-        self.lbl_pin_status = ctk.CTkLabel(pin_frame, text=tr('SIM status: — (press Check)'), font=('Segoe UI', 11, 'bold'),
+        self.lbl_pin_status = ctk.CTkLabel(pin_frame, text=tr('SIM status: — (press Check)'), font=(ui, 11, 'bold'),
                                            text_color=COLOR_TEXT_MUTED)
         self.lbl_pin_status.pack(pady=2)
 
         pin_r = ctk.CTkFrame(pin_frame, fg_color='transparent')
         pin_r.pack(pady=3)
-        ctk.CTkLabel(pin_r, text='PIN:', font=('Consolas', 12, 'bold')).pack(side='left', padx=3)
-        self.pin_entry = ctk.CTkEntry(pin_r, width=90, font=('Consolas', 12), justify='center', placeholder_text='1234')
+        ctk.CTkLabel(pin_r, text='PIN:', font=(mono, 12, 'bold')).pack(side='left', padx=3)
+        self.pin_entry = ctk.CTkEntry(pin_r, width=90, font=(mono, 12), justify='center', placeholder_text='1234',
+                                      border_color=COLOR_BORDER)
         if self.saved_sim_pin:
             self.pin_entry.insert(0, self.saved_sim_pin)
         self.pin_entry.pack(side='left', padx=3)
         ctk.CTkButton(pin_r, text=tr('Enter PIN'), width=90, font=bold, fg_color=COLOR_SUCCESS,
                       command=self.enter_sim_pin).pack(side='left', padx=3)
-        ctk.CTkButton(pin_r, text=tr('Check'), width=85, font=('Segoe UI', 11, 'bold'), fg_color='#334155',
+        ctk.CTkButton(pin_r, text=tr('Check'), width=85, font=(ui, 11, 'bold'), fg_color=COLOR_SURFACE_MUTED,
                       command=self.refresh_pin_status).pack(side='left', padx=3)
 
         puk_r = ctk.CTkFrame(pin_frame, fg_color='transparent')
         puk_r.pack(pady=3)
-        ctk.CTkLabel(puk_r, text='PUK:', font=('Consolas', 12, 'bold')).pack(side='left', padx=3)
-        self.puk_entry = ctk.CTkEntry(puk_r, width=120, font=('Consolas', 12), justify='center', placeholder_text=tr('PUK (8 digits)'))
+        ctk.CTkLabel(puk_r, text='PUK:', font=(mono, 12, 'bold')).pack(side='left', padx=3)
+        self.puk_entry = ctk.CTkEntry(puk_r, width=120, font=(mono, 12), justify='center', placeholder_text=tr('PUK (8 digits)'),
+                                      border_color=COLOR_BORDER)
         self.puk_entry.pack(side='left', padx=3)
-        ctk.CTkLabel(puk_r, text=tr('New PIN:'), font=('Consolas', 11, 'bold')).pack(side='left', padx=3)
-        self.newpin_entry = ctk.CTkEntry(puk_r, width=80, font=('Consolas', 12), justify='center', placeholder_text='1234')
+        ctk.CTkLabel(puk_r, text=tr('New PIN:'), font=(mono, 11, 'bold')).pack(side='left', padx=3)
+        self.newpin_entry = ctk.CTkEntry(puk_r, width=80, font=(mono, 12), justify='center', placeholder_text='1234',
+                                         border_color=COLOR_BORDER)
         self.newpin_entry.pack(side='left', padx=3)
         ctk.CTkButton(puk_r, text=tr('Unlock with PUK'), width=95, font=bold, fg_color=COLOR_DANGER,
                       command=self.enter_sim_puk).pack(side='left', padx=3)
 
         self.auto_pin_switch = ctk.CTkSwitch(pin_frame, text=tr('Unlock the SIM on connect and save the PIN in the router'),
-                                             font=('Segoe UI', 11, 'bold'), command=self.toggle_auto_pin)
+                                             font=(ui, 11, 'bold'), command=self.toggle_auto_pin)
         if self.auto_pin_active:
             self.auto_pin_switch.select()
         self.auto_pin_switch.pack(pady=(4, 8), padx=8, anchor='w')
 
-        right_sms = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT)
+        right_sms = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT,
+                                 border_width=1, border_color=COLOR_BORDER)
         right_sms.pack(side='right', fill='both', expand=True, padx=(5, 0))
 
         s_top = ctk.CTkFrame(right_sms, fg_color='transparent')
         s_top.pack(fill='x', padx=8, pady=6)
         ctk.CTkButton(s_top, text=tr('Read SMS'), width=140, font=bold, fg_color=COLOR_ACCENT,
                       command=self.fetch_router_sms).pack(side='left', padx=3)
-        self.sms_to_entry = ctk.CTkEntry(s_top, width=75, font=('Consolas', 12), placeholder_text='900')
+        self.sms_to_entry = ctk.CTkEntry(s_top, width=75, font=(mono, 12), placeholder_text='900', border_color=COLOR_BORDER)
         self.sms_to_entry.pack(side='left', padx=2)
-        self.sms_body_entry = ctk.CTkEntry(s_top, width=140, font=('Segoe UI', 12), placeholder_text=tr('Message...'))
+        self.sms_body_entry = ctk.CTkEntry(s_top, width=140, font=(ui, 12), placeholder_text=tr('Message...'), border_color=COLOR_BORDER)
         self.sms_body_entry.pack(side='left', padx=2)
         ctk.CTkButton(s_top, text=tr('Send'), width=65, font=bold, fg_color=COLOR_SUCCESS,
                       command=self.send_router_sms).pack(side='left', padx=2)
 
-        self.sms_box = ctk.CTkTextbox(right_sms, font=('Segoe UI', 12), height=145, fg_color=COLOR_BG, wrap='word')
+        self.sms_box = ctk.CTkTextbox(right_sms, font=(ui, 12), height=145, fg_color=COLOR_LOG_BG,
+                                      border_width=1, border_color=COLOR_BORDER, wrap='word')
         self.sms_box.pack(fill='both', expand=True, padx=8, pady=(0, 8))
 
     def _build_tab_help(self):
+        ui, mono = self.ui_font, self.mono_font
         container = ctk.CTkFrame(self.tab_help, fg_color='transparent')
         container.pack(fill='both', expand=True, padx=6, pady=4)
 
-        ai_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT)
+        ai_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT,
+                              border_width=1, border_color=COLOR_BORDER)
         ai_box.pack(side='left', fill='both', expand=True, padx=(0, 5))
 
         ai_hdr = ctk.CTkFrame(ai_box, fg_color='transparent')
         ai_hdr.pack(fill='x', padx=12, pady=(8, 4))
         ctk.CTkLabel(ai_hdr, text=tr('Assistant: checks your signal and tells you what to do'),
-                     font=('Segoe UI', 13, 'bold'), text_color='#38bdf8').pack(side='left')
+                     font=(ui, 13, 'bold'), text_color=COLOR_5G).pack(side='left')
 
         q_row = ctk.CTkFrame(ai_box, fg_color='transparent')
         q_row.pack(fill='x', padx=10, pady=4)
         ctk.CTkButton(q_row, text=tr('Check my connection'), width=175, height=30, fg_color=COLOR_SUCCESS,
-                      hover_color=COLOR_SUCCESS_HOVER, font=('Segoe UI', 12, 'bold'),
+                      hover_color=COLOR_SUCCESS_HOVER, font=(ui, 12, 'bold'),
                       command=lambda: self.run_smart_assistant('auto_diagnose')).pack(side='left', padx=3)
-        ctk.CTkButton(q_row, text=tr('Slow speed, strong signal'), width=155, height=30, fg_color='#334155',
-                      hover_color=COLOR_ACCENT, font=('Segoe UI', 11, 'bold'),
+        ctk.CTkButton(q_row, text=tr('Slow speed, strong signal'), width=155, height=30, fg_color=COLOR_SURFACE_MUTED,
+                      hover_color=COLOR_ACCENT, font=(ui, 11, 'bold'),
                       command=lambda: self.run_smart_assistant('slow_speed')).pack(side='left', padx=3)
-        ctk.CTkButton(q_row, text=tr('High ping in games'), width=145, height=30, fg_color='#334155',
-                      hover_color=COLOR_ACCENT, font=('Segoe UI', 11, 'bold'),
+        ctk.CTkButton(q_row, text=tr('High ping in games'), width=145, height=30, fg_color=COLOR_SURFACE_MUTED,
+                      hover_color=COLOR_ACCENT, font=(ui, 11, 'bold'),
                       command=lambda: self.run_smart_assistant('high_ping')).pack(side='left', padx=3)
         self.btn_ai_autofix = ctk.CTkButton(q_row, text=tr('Apply the suggested fix'), width=165, height=30,
-                                            fg_color=COLOR_WARN, text_color='#000000', font=('Segoe UI', 11, 'bold'),
+                                            fg_color=COLOR_WARN, text_color='#000000', font=(ui, 11, 'bold'),
                                             command=self.execute_advisor_autofix)
         self.btn_ai_autofix.pack(side='right', padx=3)
+        self._task_buttons.append(self.btn_ai_autofix)
 
-        self.ai_text = ctk.CTkTextbox(ai_box, font=('Segoe UI', 13), height=150, fg_color=COLOR_BG,
+        self.ai_text = ctk.CTkTextbox(ai_box, font=(ui, 13), height=150, fg_color=COLOR_LOG_BG,
+                                      border_width=1, border_color=COLOR_BORDER,
                                       text_color=COLOR_TEXT_MAIN, wrap='word')
         self.ai_text.pack(fill='both', expand=True, padx=10, pady=(4, 8))
         self.ai_text.insert('end', tr(
@@ -887,21 +1387,34 @@ class RouterLockApp(ctk.CTk):
             'you can apply with one click.'
         ))
 
-        sup_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT)
+        sup_box = ctk.CTkFrame(container, corner_radius=10, fg_color=COLOR_CARD_ALT,
+                               border_width=1, border_color=COLOR_BORDER)
         sup_box.pack(side='right', fill='y', padx=(5, 0))
-        ctk.CTkLabel(sup_box, text=tr('Help and feedback'), font=('Segoe UI', 14, 'bold'),
-                     text_color=COLOR_TEXT_MAIN).pack(pady=(14, 6), padx=20)
-        ctk.CTkLabel(sup_box, text=f'{APP_NAME} {__version__}', font=('Consolas', 12, 'bold'),
-                     text_color=COLOR_TEXT_MUTED).pack(pady=(0, 10), padx=16)
-        ctk.CTkButton(sup_box, text=tr('Project page on GitHub'), width=230, height=32, font=('Segoe UI', 12, 'bold'),
-                      fg_color='#1e293b', hover_color=COLOR_ACCENT,
-                      command=lambda: webbrowser.open(REPO_URL)).pack(pady=4, padx=16)
-        ctk.CTkButton(sup_box, text=tr('Copy diagnostics and report a problem'), width=230, height=36,
-                      fg_color='#be123c', hover_color='#9f1239', font=('Segoe UI', 12, 'bold'),
-                      command=self.copy_diagnostic_report).pack(pady=(12, 8), padx=16)
+        ctk.CTkLabel(sup_box, text=tr('Help and feedback'), font=(ui, 14, 'bold'),
+                     text_color=COLOR_TEXT_MAIN).pack(pady=(10, 4), padx=16)
+        ctk.CTkLabel(sup_box, text=f"{tr('Mawja')} v{__version__}", font=(mono, 11, 'bold'),
+                     text_color=COLOR_5G).pack(pady=(0, 6), padx=16)
+        ctk.CTkButton(sup_box, text=tr('Project page on GitHub'), width=230, height=30, font=(ui, 12, 'bold'),
+                      fg_color=COLOR_SURFACE_MUTED, hover_color=COLOR_ACCENT,
+                      command=lambda: webbrowser.open(REPO_URL)).pack(pady=3, padx=16)
+        ctk.CTkButton(sup_box, text=tr('Copy diagnostics and report a problem'), width=230, height=32,
+                      fg_color='#be123c', hover_color='#9f1239', font=(ui, 12, 'bold'),
+                      command=self.copy_diagnostic_report).pack(pady=(6, 4), padx=16)
+        ctk.CTkButton(sup_box, text=tr('Send diagnostic report'), width=230, height=30,
+                      fg_color='#0f766e', hover_color='#115e59', font=(ui, 12, 'bold'),
+                      command=self.send_manual_diagnostic_report).pack(pady=(2, 6), padx=16)
+        self.telemetry_switch = ctk.CTkSwitch(
+            sup_box,
+            text=tr('Send anonymous crash reports (opt-in)'),
+            font=(ui, 11, 'bold'),
+            command=self.toggle_telemetry,
+        )
+        if self.telemetry_enabled:
+            self.telemetry_switch.select()
+        self.telemetry_switch.pack(pady=(2, 6), padx=14, anchor='w')
         ctk.CTkLabel(sup_box, text=tr('Only tested on Saudi networks. The band presets may not suit other carriers.'),
-                     font=('Segoe UI', 11), text_color=COLOR_WARN, wraplength=230,
-                     justify='center').pack(pady=(8, 12), padx=16)
+                     font=(ui, 10), text_color=COLOR_WARN, wraplength=230,
+                     justify='center').pack(pady=(4, 8), padx=16)
 
     # ------------------------------------------------------------------ assistant
 
@@ -968,7 +1481,7 @@ class RouterLockApp(ctk.CTk):
         action, hex_target = self.advisor_action
 
         def _task():
-            self.is_running_task = True
+            self._set_task_busy(True, tr('Applying fix...'))
             try:
                 self.log(tr('Applying the suggested settings...'))
                 self.apply_band_raw(hex_target, '00', silent=False, allow_reattach=True)
@@ -979,8 +1492,11 @@ class RouterLockApp(ctk.CTk):
                 self._trigger_ca_burst()
                 self.refresh_signal()
                 self.log(tr('Suggested fix applied and the connection refreshed.'))
+            except Exception as e:
+                self.log(tr('Error: {error}', error=e))
+                self._report_background_error(e)
             finally:
-                self.is_running_task = False
+                self._set_task_busy(False)
 
         threading.Thread(target=_task, daemon=True).start()
 
@@ -1055,15 +1571,18 @@ class RouterLockApp(ctk.CTk):
             return
 
         def _task():
-            self.is_running_task = True
+            self._set_task_busy(True, tr('Running speed test...'))
             try:
                 self.log(tr('Running an 8-second multi-stream speed test...'))
                 idle_p, idle_j = self.measure_ping(self._selected_ping_target(), count=4)
                 self.ui_call(self.lbl_live_ping_load.configure, text=f'Idle Ping: {idle_p} ms  |  Jitter: {idle_j} ms')
                 mbps = self._measure_accurate_download_mbps(duration_sec=8.0, update_ui=True)
                 self.log(tr('Speed test result: {mbps} Mbps | Ping: {ping} ms', mbps=mbps, ping=idle_p))
+            except Exception as e:
+                self.log(tr('Error: {error}', error=e))
+                self._report_background_error(e)
             finally:
-                self.is_running_task = False
+                self._set_task_busy(False)
 
         threading.Thread(target=_task, daemon=True).start()
 
@@ -1072,7 +1591,7 @@ class RouterLockApp(ctk.CTk):
             return
 
         def _task():
-            self.is_running_task = True
+            self._set_task_busy(True, tr('Testing bufferbloat...'))
             try:
                 target_ip = self._selected_ping_target()
                 self.log(tr('Testing ping under load...'))
@@ -1105,8 +1624,11 @@ class RouterLockApp(ctk.CTk):
                              text_color=color)
                 self.log(tr('Load test result: {mbps} Mbps | Idle: {idle}ms | Load: {loaded}ms — {grade}',
                             mbps=dl_mbps, idle=idle_ping, loaded=loaded_ping, grade=grade))
+            except Exception as e:
+                self.log(tr('Error: {error}', error=e))
+                self._report_background_error(e)
             finally:
-                self.is_running_task = False
+                self._set_task_busy(False)
 
         threading.Thread(target=_task, daemon=True).start()
 
@@ -1135,6 +1657,9 @@ class RouterLockApp(ctk.CTk):
     def apply_sector_lock(self, enable=True):
         if not self.active_engine:
             return
+        if self.active_engine == 'tplink':
+            self.log(tr('Cell lock is disabled on TP-Link NX600 firmware (INCLUDE_LTE_CELL_LOCK=0) and is not supported.'))
+            return
         pci = self.pci_entry.get().strip()
         earfcn = self.earfcn_entry.get().strip()
         if enable and (not pci or not earfcn):
@@ -1147,24 +1672,9 @@ class RouterLockApp(ctk.CTk):
                     self.zte_client.lock_sector_pci(pci, earfcn, enable=enable)
                     self.log(tr('Cell lock settings sent to the ZTE router.'))
                 elif self.active_engine == 'huawei':
-                    flag = '1' if enable else '0'
-                    pci_val = pci if enable else '0'
-                    earfcn_val = earfcn if enable else '0'
-                    # Endpoints taken from the H153-381 API map (restfulconfig)
-                    attempts = [
-                        ('net/lock-freq', {'FreqLock': flag, 'Earfcn': earfcn_val, 'Pci': pci_val}),
-                        ('ntwk/celllock', {'enable': flag, 'pci': pci_val, 'earfcn': earfcn_val, 'cellRAT': '7'}),
-                        ('net/cell-lock', {'pci': pci_val, 'earfcn': earfcn_val, 'enable': flag}),
-                    ]
-                    for endpoint, payload in attempts:
-                        try:
-                            self._safe_post_set(endpoint, payload)
-                            self.log(tr('Cell lock command sent through {endpoint}.', endpoint=endpoint))
-                            break
-                        except Exception:
-                            pass
-                    else:
-                        self.log(tr("Could not lock the cell. Your carrier's firmware may have this feature turned off (cell_lock_support_enable=0)."))
+                    with self.api_lock:
+                        res = self.huawei_client.apply_cell_lock(pci, earfcn, enable=enable)
+                    self.log(tr('Cell lock command sent through {endpoint}.', endpoint=res['endpoint']))
                 time.sleep(2)
                 self.refresh_signal()
             except Exception as e:
@@ -1223,11 +1733,17 @@ class RouterLockApp(ctk.CTk):
                             self.refresh_signal()
 
                     # Some Huawei firmwares drop the band lock on their own after a while
-                    if self.band_guard_active and self.locked_hex_target != 'AUTO' and self.active_engine == 'huawei':
-                        net, _ = self._fetch_current_net_mode()
-                        curr_hex = str(net.get('LTEBand', '')).upper()
-                        target_hex = str(self.locked_hex_target).upper().replace('0X', '')
-                        if curr_hex and curr_hex not in HUAWEI_AUTO_MASKS and curr_hex != target_hex:
+                    if (self.band_guard_active and self.locked_hex_target != 'AUTO'
+                            and self.active_engine == 'huawei' and self.huawei_client is not None):
+                        with self.api_lock:
+                            net = self.huawei_client.get_net_mode()
+                        curr_hex = str(net.get('LTEBand', '')).strip().upper().replace('0X', '')
+                        target_hex = str(self.locked_hex_target).strip().upper().replace('0X', '')
+                        try:
+                            differs = bool(curr_hex) and int(curr_hex, 16) != int(target_hex, 16)
+                        except ValueError:
+                            differs = bool(curr_hex) and curr_hex != target_hex
+                        if differs:
                             self.apply_band_raw(self.locked_hex_target, self.locked_mode_target, self.locked_nr_list,
                                                 silent=True, allow_reattach=True)
                 except Exception:
@@ -1244,7 +1760,7 @@ class RouterLockApp(ctk.CTk):
             target_ms = 45.0
 
         def _task():
-            self.is_running_task = True
+            self._set_task_busy(True, tr('Hunting gateway...'))
             target = self._selected_ping_target()
             self.log(tr('Gateway hunter: looking for a route with the target ping...'))
             try:
@@ -1261,8 +1777,11 @@ class RouterLockApp(ctk.CTk):
                         self.flush_windows_dns(silent=True)
                         time.sleep(4.5)
                 self.refresh_signal()
+            except Exception as e:
+                self.log(tr('Error: {error}', error=e))
+                self._report_background_error(e)
             finally:
-                self.is_running_task = False
+                self._set_task_busy(False)
 
         threading.Thread(target=_task, daemon=True).start()
 
@@ -1315,105 +1834,36 @@ class RouterLockApp(ctk.CTk):
         except Exception as e:
             self.log(tr('Could not copy the report: {error}', error=e))
 
-    # ------------------------------------------------------------------ Huawei / Brovi session
+    def toggle_telemetry(self):
+        self.telemetry_enabled = self.telemetry_switch.get() == 1
+        self.telemetry.set_enabled(self.telemetry_enabled)
+        self.settings['telemetry_enabled'] = self.telemetry_enabled
+        save_settings(self.settings)
+        if self.telemetry_enabled:
+            self.log(tr('Anonymous crash reporting enabled (opt-in).'))
+        else:
+            self.log(tr('Anonymous crash reporting disabled.'))
 
-    def _inject_sestok_cookie(self):
-        """Copy the SesTokInfo session cookie and token into the huawei-lte-api session.
-        Some Brovi firmwares only accept requests that carry both."""
-        try:
-            ses_tok = self.connection.get('webserver/SesTokInfo')
-            if not isinstance(ses_tok, dict):
-                return
-            ses_info = ses_tok.get('SesInfo', '')
-            tok_info = ses_tok.get('TokInfo', '')
-            if ses_info:
-                for part in ses_info.split(';'):
-                    if '=' in part:
-                        key, value = part.split('=', 1)
-                        self.connection.requests_session.cookies.set(key.strip(), value.strip())
-                    else:
-                        self.connection.requests_session.cookies.set('SessionID', part.strip())
-            if tok_info:
-                if self.connection.request_verification_tokens:
-                    self.connection.request_verification_tokens[0] = tok_info
-                else:
-                    self.connection.request_verification_tokens.append(tok_info)
-        except Exception:
-            pass
+    def send_manual_diagnostic_report(self):
+        payload = self._build_telemetry_payload(
+            exception_type='ManualDiagnosticReport',
+            error_code='',
+            traceback_text='',
+            manual_report=True,
+        )
+        fp = payload.get('fingerprint', '')
+        if not self.telemetry.resolve_endpoint():
+            self.log(tr('Telemetry endpoint is not configured yet. Use "Copy diagnostics" or set DS1_TELEMETRY_URL.'))
+            return
+        self.log(tr('Sending diagnostic report...'))
 
-    def _reconnect_huawei_silent(self):
-        try:
-            if self.connection:
-                try:
-                    self.connection.close()
-                except Exception:
-                    pass
-            self.connection = Connection(f'http://{self.saved_ip}/')
-            self._inject_sestok_cookie()
-            self.client = Client(self.connection)
-            self.client.user.login('admin', self.saved_pwd, force_new_login=True)
-            self._inject_sestok_cookie()
-            return True
-        except Exception:
-            try:
-                self.connection = Connection(f'http://{self.saved_ip}/', username='admin', password=self.saved_pwd)
-                self.client = Client(self.connection)
-                return True
-            except Exception:
-                return False
+        def _done(ok, status):
+            if ok:
+                self.log(tr('Diagnostic report sent (fingerprint: {fp}).', fp=fp))
+            else:
+                self.log(tr('Could not send the diagnostic report ({status}).', status=status))
 
-    @staticmethod
-    def _is_session_error(error):
-        text = str(error)
-        return any(code in text for code in SESSION_ERRORS) or 'login' in text.lower()
-
-    def _safe_post_set(self, endpoint, payload):
-        with self.api_lock:
-            try:
-                if not self.connection:
-                    self._reconnect_huawei_silent()
-                if not self.connection.request_verification_tokens:
-                    self._inject_sestok_cookie()
-                return self.connection.post_set(endpoint, payload)
-            except Exception as e:
-                if self._is_session_error(e) and self._reconnect_huawei_silent():
-                    return self.connection.post_set(endpoint, payload)
-                raise
-
-    def _fetch_current_net_mode(self):
-        with self.api_lock:
-            for _ in range(2):
-                for endpoint in ('net/net-mode', 'net/m-net-mode', 'net/net-mode-ex'):
-                    try:
-                        res = self.connection.get(endpoint)
-                        if isinstance(res, dict) and ('LTEBand' in res or 'NetworkMode' in res):
-                            return res, endpoint
-                    except Exception as e:
-                        if '100003' in str(e) or '125002' in str(e):
-                            self._reconnect_huawei_silent()
-        return {}, 'net/net-mode'
-
-    def _safe_get_signal(self):
-        with self.api_lock:
-            sig = {}
-            try:
-                if not self.client:
-                    self._reconnect_huawei_silent()
-                sig = self.client.device.signal() or {}
-            except Exception as e:
-                if not self._is_session_error(e):
-                    raise
-                if self._reconnect_huawei_silent():
-                    sig = self.client.device.signal() or {}
-
-            if str(sig.get('cell_id') or '') in ('None', '--', ''):
-                try:
-                    cell_info = self.connection.get('net/cell-info')
-                    if isinstance(cell_info, dict) and cell_info.get('cellinfo'):
-                        sig['cell_id'] = str(cell_info.get('cellinfo'))
-                except Exception:
-                    pass
-            return sig
+        self.telemetry.send_report(payload, manual=True, on_done=_done)
 
     # ------------------------------------------------------------------ connection
 
@@ -1434,6 +1884,9 @@ class RouterLockApp(ctk.CTk):
 
         def _task():
             try:
+                self.active_engine = None
+                self._close_active_sessions()
+
                 if profile['type'] == 'tplink':
                     self.tplink_client = TPLinkController(self.saved_ip, self.saved_pwd, log_callback=self.log)
                     with self.api_lock:
@@ -1445,7 +1898,7 @@ class RouterLockApp(ctk.CTk):
                         self.ui_call(self.ip_entry.delete, 0, 'end')
                         self.ui_call(self.ip_entry.insert, 0, self.saved_ip)
                     self.auto_save_active_profile()
-                    self.ui_call(self.status_lbl.configure, text=tr('Connected ●'), text_color=COLOR_SUCCESS)
+                    self.ui_call(self.status_lbl.configure, text=tr('Connected'), text_color=COLOR_SUCCESS)
                     self.log(tr('Connected to {model}.', model=model))
                     self._apply_signal_dict_to_ui(self._unify_signal(first, first.get('locked_hex')))
                     return
@@ -1455,21 +1908,30 @@ class RouterLockApp(ctk.CTk):
                     self.zte_client.login()
                     self.active_engine = 'zte'
                 else:
+                    self.huawei_client = HuaweiController(
+                        self.saved_ip,
+                        self.saved_pwd,
+                        model_type=profile['type'],
+                        auto_hex=profile.get('auto_hex', '7fffffffffffffff'),
+                        log_callback=self.log,
+                    )
                     with self.api_lock:
-                        if not self._reconnect_huawei_silent():
-                            raise Exception(tr('Login failed. Check the password and close the router page in your browser.'))
-                        if not isinstance(self.client.device.signal(), dict):
-                            raise Exception(tr('The router rejected the session.'))
+                        self.huawei_client.connect()
+                        try:
+                            self.huawei_client.get_net_mode()
+                        except Exception:
+                            pass
                     self.active_engine = 'huawei'
 
                 self.auto_save_active_profile()
-                self.ui_call(self.status_lbl.configure, text=tr('Connected ●'), text_color=COLOR_SUCCESS)
+                self.ui_call(self.status_lbl.configure, text=tr('Connected'), text_color=COLOR_SUCCESS)
                 self.log(tr('Connected. Settings saved to the profile.'))
                 self._auto_unlock_pin_if_needed()
                 self.refresh_signal()
             except Exception as e:
                 self.active_engine = None
-                self.ui_call(self.status_lbl.configure, text=tr('Connection failed ●'), text_color=COLOR_DANGER)
+                self._close_active_sessions()
+                self.ui_call(self.status_lbl.configure, text=tr('Connection failed'), text_color=COLOR_DANGER)
                 self.log(tr('Connection error: {error}', error=e))
 
         threading.Thread(target=_task, daemon=True).start()
@@ -1494,26 +1956,20 @@ class RouterLockApp(ctk.CTk):
             elif self.active_engine == 'zte':
                 self.zte_client.reattach_wan()
             else:
-                try:
-                    self._safe_post_set('dialup/mobile-dataswitch', {'dataswitch': '0'})
-                    time.sleep(1.2)
-                    self._safe_post_set('dialup/mobile-dataswitch', {'dataswitch': '1'})
-                except Exception:
-                    try:
-                        self._safe_post_set('dialup/dial', {'Action': '0'})
-                        time.sleep(1.2)
-                        self._safe_post_set('dialup/dial', {'Action': '1'})
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+                with self.api_lock:
+                    res = self.huawei_client.reattach_wan()
+                if not res.get('ok') and not silent:
+                    self.log(tr('WAN reattach did not report a connected state before timeout.'))
+        except Exception as e:
+            if not silent:
+                self.log(tr('Error: {error}', error=e))
 
     def manual_flush_and_reattach(self):
         if not self.active_engine or self.is_running_task:
             return
 
         def _task():
-            self.is_running_task = True
+            self._set_task_busy(True, tr('Reconnecting...'))
             try:
                 self.perform_wan_reattach(silent=False)
                 self.flush_windows_dns(silent=False)
@@ -1521,8 +1977,11 @@ class RouterLockApp(ctk.CTk):
                 self._trigger_ca_burst()
                 self.refresh_signal()
                 self.log(tr('Reconnected to the tower and flushed the DNS cache.'))
+            except Exception as e:
+                self.log(tr('Error: {error}', error=e))
+                self._report_background_error(e)
             finally:
-                self.is_running_task = False
+                self._set_task_busy(False)
 
         threading.Thread(target=_task, daemon=True).start()
 
@@ -1530,66 +1989,18 @@ class RouterLockApp(ctk.CTk):
 
     def apply_band_raw(self, lte_hex, mode='00', nr_bands_list=None, silent=False, allow_reattach=True):
         """Lock the router to an LTE band mask (hex) plus an optional list of NR bands."""
-        profile = ROUTER_MODELS[self.active_model]
-
         self.locked_hex_target = lte_hex
         self.locked_mode_target = mode
         self.locked_nr_list = nr_bands_list or []
 
-        if self.active_engine in ('tplink', 'zte'):
-            if self.active_engine == 'tplink':
-                with self.api_lock:
-                    self.tplink_client.apply_band(lte_hex, mode, nr_bands_list)
-            else:
-                self.zte_client.apply_band(lte_hex, mode, nr_bands_list)
-            if allow_reattach and self.auto_reattach_active:
-                time.sleep(1.0)
-                self.perform_wan_reattach(silent=silent)
-                self.flush_windows_dns(silent=silent)
-            return
-
-        curr_net, _ = self._fetch_current_net_mode()
-        net_band_orig = curr_net.get('NetworkBand') or '3fffffff'
-
-        if lte_hex == 'AUTO':
-            lte_upper = '7A0080800D5' if profile['type'] == 'brovi_new' else profile['auto_hex'].upper()
+        if self.active_engine == 'tplink':
+            with self.api_lock:
+                self.tplink_client.apply_band(lte_hex, mode, nr_bands_list)
+        elif self.active_engine == 'zte':
+            self.zte_client.apply_band(lte_hex, mode, nr_bands_list)
         else:
-            lte_upper = str(lte_hex).replace('0x', '').replace('0X', '').strip().upper()
-
-        nr_upper = None
-        if nr_bands_list:
-            mask = band_mask(nr_bands_list)
-            if mask:
-                nr_upper = f'{mask:X}'
-
-        if profile['type'] == 'brovi_new':
-            payload = {
-                'NetworkMode': mode,
-                'NetworkBand': net_band_orig,
-                'LTEBand': lte_upper,
-                'networkOption': '0' if mode == '00' else ('2' if mode == '03' else '1'),
-                'LTEBandOption': '1' if lte_hex == 'AUTO' else '0',
-            }
-            if nr_upper:
-                if 'NRBand' in curr_net:
-                    payload['NRBand'] = nr_upper
-                if 'NRBandOption' in curr_net:
-                    payload['NRBandOption'] = '0'
-            # Brovi firmwares differ in which endpoint they honour; stop once the lock reads back
-            for endpoint in ('net/net-mode', 'net/m-net-mode'):
-                try:
-                    self._safe_post_set(endpoint, payload)
-                    time.sleep(0.7)
-                    check, _ = self._fetch_current_net_mode()
-                    if str(check.get('LTEBand', '')).upper() == lte_upper:
-                        break
-                except Exception:
-                    pass
-        else:
-            payload = {'NetworkMode': mode, 'NetworkBand': net_band_orig, 'LTEBand': lte_upper}
-            if nr_upper and 'NRBand' in curr_net:
-                payload['NRBand'] = nr_upper
-            self._safe_post_set('net/net-mode', payload)
+            with self.api_lock:
+                self.huawei_client.apply_band(lte_hex, mode, nr_bands_list)
 
         if allow_reattach and self.auto_reattach_active:
             time.sleep(1.0)
@@ -1611,7 +2022,7 @@ class RouterLockApp(ctk.CTk):
         names_5g = '+'.join(f'n{n}' for n in selected_5g) if selected_5g else 'Auto'
 
         def _task():
-            self.is_running_task = True
+            self._set_task_busy(True, tr('Locking bands...'))
             try:
                 self.log(tr('Locking bands: 4G [{bands_4g}] | 5G [{bands_5g}]...', bands_4g=names_4g, bands_5g=names_5g))
                 self.apply_band_raw(lte_hex, mode, selected_5g, silent=False, allow_reattach=True)
@@ -1619,8 +2030,11 @@ class RouterLockApp(ctk.CTk):
                 self._trigger_ca_burst()
                 self.refresh_signal()
                 self.log(tr('Bands locked and CA refreshed.'))
+            except Exception as e:
+                self.log(tr('Error: {error}', error=e))
+                self._report_background_error(e)
             finally:
-                self.is_running_task = False
+                self._set_task_busy(False)
 
         threading.Thread(target=_task, daemon=True).start()
 
@@ -1635,7 +2049,7 @@ class RouterLockApp(ctk.CTk):
         mode = self.get_selected_mode_code()
 
         def _task():
-            self.is_running_task = True
+            self._set_task_busy(True, tr('Locking bands...'))
             try:
                 self.log(tr('Applying the preset...'))
                 self.apply_band_raw(lte_hex, mode, silent=False, allow_reattach=True)
@@ -1643,8 +2057,11 @@ class RouterLockApp(ctk.CTk):
                 self._trigger_ca_burst()
                 self.refresh_signal()
                 self.log(tr('Preset locked and CA refreshed.'))
+            except Exception as e:
+                self.log(tr('Error: {error}', error=e))
+                self._report_background_error(e)
             finally:
-                self.is_running_task = False
+                self._set_task_busy(False)
 
         threading.Thread(target=_task, daemon=True).start()
 
@@ -1698,8 +2115,8 @@ class RouterLockApp(ctk.CTk):
                 norm_r4 = max(0.0, min(1.0, (r4 + 125) / 60.0)) if r4 > -140 else 0.0
                 norm_s4 = max(0.0, min(1.0, (s4 + 5) / 35.0)) if s4 > -50 else 0.0
 
-                self.ui_call(self.bar_rsrp.set, norm_r4)
-                self.ui_call(self.bar_sinr.set, norm_s4)
+                self.ui_call(self._set_meter_target, 'rsrp', norm_r4)
+                self.ui_call(self._set_meter_target, 'sinr', norm_s4)
                 self.ui_call(self.lbl_bar_rsrp.configure, text=f"RSRP: {s['rsrp_str']} | Peak: {self.peak_rsrp}dBm")
                 self.ui_call(self.lbl_bar_sinr.configure, text=f"SINR: {s['sinr_str']} | Peak: {self.peak_sinr}dB")
 
@@ -1714,18 +2131,23 @@ class RouterLockApp(ctk.CTk):
     def apply_antenna_mode(self):
         if not self.active_engine:
             return
-        ant_code = self.antenna_names.get(self.ant_combo.get(), '2')
+        ant_key = self.antenna_names.get(self.ant_combo.get(), 'auto')
+        if self.active_engine == 'tplink' and str(ant_key).lower() not in ('0', '1', 'internal', 'external'):
+            self.log(tr('TP-Link NX600 only supports Internal or External antenna modes (Auto/MIX is not supported).'))
+            return
 
         def _task():
             try:
+                if self.active_engine == 'tplink':
+                    with self.api_lock:
+                        self.tplink_client.set_antenna_mode(ant_key)
+                    return
                 if self.active_engine == 'zte':
-                    self.zte_client.set_antenna_mode(ant_code)
+                    zte_code = {'internal': '0', 'external': '1', 'auto': '2', 'mix': '3'}.get(str(ant_key).lower(), str(ant_key))
+                    self.zte_client.set_antenna_mode(zte_code)
                 elif self.active_engine == 'huawei':
-                    for endpoint, key in (('device/antenna_set_type', 'antennasettype'), ('device/antenna_type', 'antennatype')):
-                        try:
-                            self._safe_post_set(endpoint, {key: ant_code})
-                        except Exception:
-                            pass
+                    with self.api_lock:
+                        self.huawei_client.set_antenna_mode(ant_key)
                 self.log(tr('Antenna setting sent to the router.'))
             except Exception as e:
                 self.log(tr('Could not set the antenna: {error}', error=e))
@@ -1735,21 +2157,27 @@ class RouterLockApp(ctk.CTk):
     def apply_gaming_nat(self, enable=True):
         if not self.active_engine:
             return
+        if self.active_engine == 'tplink':
+            self.log(tr('DMZ and UPnP writes are not supported on TP-Link yet (unverified firmware schema).'))
+            return
         pc_ip = self.dmz_ip_entry.get().strip()
-        status = 1 if enable else 0
 
         def _task():
             try:
                 if self.active_engine == 'zte':
                     self.zte_client.set_dmz_upnp(pc_ip, enable=enable)
+                    self.log(tr('Gaming port settings updated on the router.'))
                 elif self.active_engine == 'huawei':
-                    for endpoint, payload in (('security/dmz', {'DmzStatus': status, 'DmzIPAddress': pc_ip}),
-                                              ('security/upnp', {'UpnpStatus': status})):
-                        try:
-                            self._safe_post_set(endpoint, payload)
-                        except Exception:
-                            pass
-                self.log(tr('Gaming port settings updated on the router.'))
+                    with self.api_lock:
+                        res = self.huawei_client.set_dmz_upnp(pc_ip, enable=enable)
+                    dmz_ok = res['dmz']['ok']
+                    upnp_ok = res['upnp']['ok']
+                    if dmz_ok and upnp_ok:
+                        self.log(tr('Gaming port settings updated on the router.'))
+                    else:
+                        dmz_msg = 'OK' if dmz_ok else res['dmz']['error']
+                        upnp_msg = 'OK' if upnp_ok else res['upnp']['error']
+                        self.log(tr('Gaming port result — DMZ: {dmz} | UPnP: {upnp}', dmz=dmz_msg, upnp=upnp_msg))
             except Exception as e:
                 self.log(tr('Error: {error}', error=e))
 
@@ -1805,13 +2233,10 @@ class RouterLockApp(ctk.CTk):
                     msgs = self.zte_client.get_sms_list()
                 else:
                     with self.api_lock:
-                        data = self.client.sms.get_sms_list(1, box_type=1, read_count=15)
-                    raw = data.get('Messages', {}).get('Message', [])
-                    if isinstance(raw, dict):
-                        raw = [raw]
-                    msgs = [{'phone': m.get('Phone', ''), 'date': m.get('Date', ''), 'content': m.get('Content', '')} for m in raw]
+                        msgs = self.huawei_client.get_sms_list(1, box_type=1, read_count=15)
             except Exception as e:
                 self.log(tr('Could not read messages: {error}', error=e))
+                return
 
             def _show():
                 self.sms_box.delete('1.0', 'end')
@@ -1838,7 +2263,7 @@ class RouterLockApp(ctk.CTk):
                         self.tplink_client.send_sms(phone, body)
                 elif self.active_engine == 'huawei':
                     with self.api_lock:
-                        self.client.sms.send_sms([phone], body)
+                        self.huawei_client.send_sms(phone, body)
                 self.log(tr('Message sent.'))
                 time.sleep(2)
                 self.fetch_router_sms()
@@ -1867,16 +2292,36 @@ class RouterLockApp(ctk.CTk):
         }
         if s in huawei:
             return huawei[s]
+        nx600 = {
+            '0': ('missing', tr('No SIM card'), COLOR_DANGER),
+            '1': ('missing', tr('No SIM card'), COLOR_DANGER),
+            '2': ('unknown', tr('SIM card error'), COLOR_DANGER),
+            '3': ('ready', tr('SIM ready ✓'), COLOR_SUCCESS),
+            '4': ('pin', tr('SIM locked'), COLOR_WARN),
+            '5': ('ready', tr('SIM ready ✓'), COLOR_SUCCESS),
+            '6': ('pin', tr('PIN required'), COLOR_WARN),
+            '7': ('puk', tr('SIM permanently locked'), COLOR_DANGER),
+        }
+        if s in nx600:
+            return nx600[s]
         # ZTE: ready / pin_verification_passed / pin_disabled / pin_needed / puk_needed
         low = s.lower()
+        if 'permanently' in low:
+            return 'puk', tr('SIM permanently locked'), COLOR_DANGER
+        if 'no sim' in low:
+            return 'missing', tr('No SIM card'), COLOR_DANGER
+        if 'sim card error' in low:
+            return 'unknown', tr('SIM card error'), COLOR_DANGER
         if 'puk' in low:
             return 'puk', tr('PUK required'), COLOR_DANGER
-        if 'ready' in low or 'pass' in low or 'normal' in low:
+        if 'ready' in low or 'pass' in low or 'normal' in low or 'prepared' in low or 'unlocked' in low:
             return 'ready', tr('SIM ready ✓'), COLOR_SUCCESS
         if 'disabled' in low:
             return 'ready', tr('PIN disabled (ready)'), COLOR_SUCCESS
         if 'pin' in low:
             return 'pin', tr('PIN required'), COLOR_WARN
+        if 'sim locked' in low:
+            return 'pin', tr('SIM locked'), COLOR_WARN
         return 'unknown', tr('SIM status: {state}', state=s), COLOR_TEXT_MUTED
 
     def _read_sim_state(self):
@@ -1884,7 +2329,7 @@ class RouterLockApp(ctk.CTk):
         try:
             if self.active_engine == 'huawei':
                 with self.api_lock:
-                    st = self.client.pin.status() or {}
+                    st = self.huawei_client.get_pin_status() or {}
                 return str(st.get('SimState', '')), st.get('SimPinTimes', '?'), st.get('SimPukTimes', '?')
             if self.active_engine == 'zte':
                 st = self.zte_client.get_pin_status() or {}
@@ -1892,7 +2337,7 @@ class RouterLockApp(ctk.CTk):
             if self.active_engine == 'tplink':
                 with self.api_lock:
                     s = self.tplink_client.get_signal()
-                return str(s.get('sim_status', '')), '?', '?'
+                return str(s.get('sim_status_code') or s.get('sim_status', '')), '?', '?'
         except Exception as e:
             self.log(tr('Could not read the SIM status: {error}', error=e))
         return None
@@ -1914,7 +2359,7 @@ class RouterLockApp(ctk.CTk):
             if self.active_engine == 'huawei':
                 try:
                     with self.api_lock:
-                        sl = self.client.pin.simlock() or {}
+                        sl = self.huawei_client.get_simlock_status() or {}
                     lock_raw = str(sl.get('simlockenable', sl.get('Simlockenable', '?')))
                     tries = sl.get('timesremain', sl.get('Timesremain', '?'))
                     locked = lock_raw in ('1', 'true', 'True')
@@ -1932,6 +2377,9 @@ class RouterLockApp(ctk.CTk):
         if not self.active_engine:
             self.log(tr('Connect to the router first.'))
             return
+        if self.active_engine == 'tplink':
+            self.log(tr('SIM PIN/PUK changes are not supported on TP-Link yet (read-only SIM status only).'))
+            return
         pin = self.pin_entry.get().strip()
         if not pin.isdigit() or not 4 <= len(pin) <= 8:
             self.log(tr('Enter a valid PIN (4 to 8 digits).'))
@@ -1941,8 +2389,8 @@ class RouterLockApp(ctk.CTk):
             try:
                 if self.active_engine == 'huawei':
                     with self.api_lock:
-                        self.client.pin.operate('0', current_pin=pin)
-                    ok = True
+                        res = self.huawei_client.enter_pin(pin)
+                    ok = bool(res.get('ok'))
                 elif self.active_engine == 'zte':
                     ok = self.zte_client.enter_pin(pin)
                 else:
@@ -1969,6 +2417,9 @@ class RouterLockApp(ctk.CTk):
         if not self.active_engine:
             self.log(tr('Connect to the router first.'))
             return
+        if self.active_engine == 'tplink':
+            self.log(tr('SIM PIN/PUK changes are not supported on TP-Link yet (read-only SIM status only).'))
+            return
         puk = self.puk_entry.get().strip()
         new_pin = self.newpin_entry.get().strip()
         if not puk.isdigit() or len(puk) != 8:
@@ -1982,8 +2433,8 @@ class RouterLockApp(ctk.CTk):
             try:
                 if self.active_engine == 'huawei':
                     with self.api_lock:
-                        self.client.pin.operate('4', new_pin=new_pin, puk_code=puk)
-                    ok = True
+                        res = self.huawei_client.enter_puk(puk, new_pin)
+                    ok = bool(res.get('ok'))
                 elif self.active_engine == 'zte':
                     ok = self.zte_client.enter_puk(puk, new_pin)
                 else:
@@ -2005,13 +2456,13 @@ class RouterLockApp(ctk.CTk):
 
     def _save_pin_to_router(self, pin):
         """Ask the router to store the PIN and enter it by itself on boot."""
+        if self.active_engine == 'tplink':
+            self.log(tr('SIM PIN/PUK changes are not supported on TP-Link yet (read-only SIM status only).'))
+            return
         try:
             if self.active_engine == 'huawei':
                 with self.api_lock:
-                    try:
-                        self.client.pin.save_pin()
-                    except Exception:
-                        pass
+                    self.huawei_client.save_pin()
             elif self.active_engine == 'zte':
                 self.zte_client.set_pin_autosave(pin, enable=True)
             self.log(tr('PIN saved in the router so it unlocks the SIM on boot.'))
@@ -2019,6 +2470,11 @@ class RouterLockApp(ctk.CTk):
             self.log(tr('Could not save the PIN in the router: {error}', error=e))
 
     def toggle_auto_pin(self):
+        if self.active_engine == 'tplink' and self.auto_pin_switch.get() == 1:
+            self.auto_pin_switch.deselect()
+            self.auto_pin_active = False
+            self.log(tr('SIM PIN/PUK changes are not supported on TP-Link yet (read-only SIM status only).'))
+            return
         self.auto_pin_active = self.auto_pin_switch.get() == 1
         if self.auto_pin_active:
             pin = self.pin_entry.get().strip()
@@ -2031,7 +2487,7 @@ class RouterLockApp(ctk.CTk):
 
     def _auto_unlock_pin_if_needed(self):
         """After connecting: if the SIM wants its PIN and we have one saved, enter it."""
-        if not self.auto_pin_active or not self.saved_sim_pin:
+        if not self.auto_pin_active or not self.saved_sim_pin or self.active_engine == 'tplink':
             return
         info = self._read_sim_state()
         if not info:
@@ -2043,7 +2499,7 @@ class RouterLockApp(ctk.CTk):
         try:
             if self.active_engine == 'huawei':
                 with self.api_lock:
-                    self.client.pin.operate('0', current_pin=self.saved_sim_pin)
+                    self.huawei_client.enter_pin(self.saved_sim_pin)
             elif self.active_engine == 'zte':
                 self.zte_client.enter_pin(self.saved_sim_pin)
             time.sleep(2)
@@ -2060,11 +2516,13 @@ class RouterLockApp(ctk.CTk):
         def _task():
             try:
                 if self.active_engine == 'tplink':
-                    self.tplink_client.reboot()
+                    with self.api_lock:
+                        self.tplink_client.reboot()
                 elif self.active_engine == 'zte':
                     self.zte_client.reboot()
                 else:
-                    self._safe_post_set('device/control', {'Control': 1})
+                    with self.api_lock:
+                        self.huawei_client.reboot()
                 self.log(tr('Reboot command sent.'))
             except Exception as e:
                 self.log(tr('Error: {error}', error=e))
@@ -2074,18 +2532,13 @@ class RouterLockApp(ctk.CTk):
     # ------------------------------------------------------------------ signal
 
     def _decode_locked_hex_to_bands(self, hex_str):
-        try:
-            clean = str(hex_str).strip().upper().replace('0X', '')
-            if clean in ('7FFFFFFFFFFFFFFF', '7A0080800D5', 'AUTO', ''):
-                if self.locked_nr_list:
-                    return 'Auto 4G + ' + '+'.join(f'n{n}' for n in self.locked_nr_list)
-                return 'Auto All Bands'
-            value = int(clean, 16)
-            active = [f'B{b}' for b in range(1, 65) if value & (1 << (b - 1))]
-            active.extend(f'n{n}' for n in self.locked_nr_list)
-            return ' + '.join(active) if active else clean
-        except ValueError:
-            return str(hex_str)
+        base = decode_lte_band_mask(hex_str)
+        if self.locked_nr_list:
+            nr_part = '+'.join(f'n{n}' for n in self.locked_nr_list)
+            if base == 'Auto All Bands':
+                return f'Auto 4G + {nr_part}'
+            return f'{base} + {nr_part}'
+        return base
 
     @staticmethod
     def _unify_signal(s, locked_summary):
@@ -2102,7 +2555,78 @@ class RouterLockApp(ctk.CTk):
             'pci': str(s.get('pci') or '--'),
             'earfcn': str(s.get('earfcn') or '--'),
             'locked_summary': str(locked_summary or 'Auto All Bands'),
+            'is_endc': bool(s.get('is_endc', False)),
+            'lte_pcell': s.get('lte_pcell'),
+            'lte_scells': s.get('lte_scells') or [],
+            'nr_pcell': s.get('nr_pcell'),
+            'nr_scells': s.get('nr_scells') or [],
+            'rx_speed': s.get('rx_speed'),
+            'tx_speed': s.get('tx_speed'),
+            'total_statistics': s.get('total_statistics'),
         }
+
+    @staticmethod
+    def _format_rf_detail(s):
+        """Compact CA / EN-DC + RF + throughput summary for TP-Link NX600."""
+        lte_scells = [c for c in (s.get('lte_scells') or []) if c.get('dl_bw_mhz') != 0]
+        nr_scells = [c for c in (s.get('nr_scells') or []) if c.get('dl_bw_mhz') != 0]
+        lte_cells = ([s['lte_pcell']] if s.get('lte_pcell') else []) + lte_scells
+        nr_cells = ([s['nr_pcell']] if s.get('nr_pcell') else []) + nr_scells
+        parts = []
+        if s.get('is_endc'):
+            parts.append('[EN-DC]')
+        elif len(lte_cells) + len(nr_cells) >= 2:
+            parts.append('[CA]')
+
+        def _carrier_str(cells):
+            out = []
+            for c in cells:
+                lbl = c.get('band_label') or ''
+                bw = c.get('dl_bw_mhz')
+                if lbl and bw is not None and bw != 0:
+                    out.append(f'{lbl}({bw}MHz)')
+                elif lbl:
+                    out.append(lbl)
+                elif bw is not None and bw != 0:
+                    out.append(f'{bw}MHz')
+            return '+'.join(out)
+
+        lte_desc = _carrier_str(lte_cells)
+        if lte_desc:
+            parts.append(f'LTE: {lte_desc}')
+        nr_desc = _carrier_str(nr_cells)
+        if nr_desc:
+            parts.append(f'NR: {nr_desc}')
+
+        primary = s.get('lte_pcell') or s.get('nr_pcell') or (lte_cells[0] if lte_cells else (nr_cells[0] if nr_cells else None))
+        if primary:
+            rf_bits = []
+            if primary.get('ri') is not None:
+                rf_bits.append(f"RI:{primary['ri']}")
+            if primary.get('cqi') is not None:
+                rf_bits.append(f"CQI:{primary['cqi']}")
+            if primary.get('downlink_mod'):
+                rf_bits.append(str(primary['downlink_mod']))
+            if primary.get('transmode'):
+                rf_bits.append(str(primary['transmode']))
+            if primary.get('down_mcs') is not None:
+                rf_bits.append(f"MCS:{primary['down_mcs']}")
+            if primary.get('tx_power_pucch_dbm') is not None:
+                rf_bits.append(f"PUCCH:{primary['tx_power_pucch_dbm']}dBm")
+            nr_primary = s.get('nr_pcell')
+            if nr_primary and nr_primary is not primary:
+                if nr_primary.get('ri') is not None:
+                    rf_bits.append(f"NR-RI:{nr_primary['ri']}")
+                if nr_primary.get('cqi') is not None:
+                    rf_bits.append(f"NR-CQI:{nr_primary['cqi']}")
+            if rf_bits:
+                parts.append(' '.join(rf_bits))
+
+        rx, tx = s.get('rx_speed'), s.get('tx_speed')
+        if rx is not None or tx is not None:
+            parts.append(f"Rx/Tx: {format_throughput(rx)} / {format_throughput(tx)}")
+
+        return '  |  '.join(parts)
 
     def _read_unified_signal(self):
         if self.active_engine == 'tplink':
@@ -2113,25 +2637,13 @@ class RouterLockApp(ctk.CTk):
             s = self.zte_client.get_signal()
             return self._unify_signal(s, self._decode_locked_hex_to_bands(self.locked_hex_target))
 
-        sig = self._safe_get_signal()
-        band = str(sig.get('band') or '').replace('B', '').replace('b', '').strip()
-        if band in ('None', '--'):
-            band = ''
-        return {
-            'primary_b': band,
-            'band_disp': f'B{band}' if band else 'Auto',
-            'rsrp_str': str(sig.get('rsrp') or '--'),
-            'rsrq_str': str(sig.get('rsrq') or '--'),
-            'sinr_str': str(sig.get('sinr') or '--'),
-            'rsrp_5g': str(sig.get('nrrsrp') or '--'),
-            'sinr_5g': str(sig.get('nrsinr') or '--'),
-            'cell_id': str(sig.get('cell_id') or '--'),
-            'pci': str(sig.get('pci') or '--'),
-            'earfcn': str(sig.get('earfcn') or sig.get('dlfrequency') or '--'),
-            'locked_summary': self._decode_locked_hex_to_bands(self.locked_hex_target),
-        }
+        with self.api_lock:
+            s = self.huawei_client.get_signal()
+        locked = s.get('locked_hex') or self._decode_locked_hex_to_bands(self.locked_hex_target)
+        return self._unify_signal(s, locked)
 
     def _apply_signal_dict_to_ui(self, s):
+        self._last_signal_snapshot = dict(s)
         r4 = parse_db_num(s['rsrp_str'])
         rq4 = parse_db_num(s['rsrq_str'])
         sn4 = parse_db_num(s['sinr_str'])
@@ -2153,11 +2665,35 @@ class RouterLockApp(ctk.CTk):
 
         self.ui_call(self.lbl_bands.configure, text=tr(bands_template, bands=bands))
         self.ui_call(self.lbl_hex.configure, text=tr('Locked: {bands}', bands=locked))
-        self.ui_call(self.lbl_4g.configure, text=f"4G RSRP: {s['rsrp_str']} | SINR: {s['sinr_str']} | RSRQ: {s['rsrq_str']}")
-        self.ui_call(self.lbl_5g.configure, text=f"5G NR: {s['rsrp_5g'] if nr_active else tr('Off')} | SINR: {s['sinr_5g']}")
-        self.ui_call(self.lbl_cell.configure, text=f"Cell: {s['cell_id']} | PCI: {s['pci']} | EARFCN: {s['earfcn']}")
+        self.ui_call(self.lbl_4g.configure, text=f"4G: {s['rsrp_str']} | SINR:{s['sinr_str']} | RSRQ:{s['rsrq_str']}")
+        self.ui_call(self.lbl_5g.configure, text=f"5G: {s['rsrp_5g'] if nr_active else tr('Off')} | SINR:{s['sinr_5g']}")
+        self.ui_call(self.lbl_cell.configure, text=f"Cell: {s['cell_id']} | PCI:{s['pci']} | EARFCN:{s['earfcn']}")
         self.ui_call(self.lbl_congestion.configure, text=f'{distance} — {congestion}', text_color=cong_color)
         self.ui_call(self.lbl_quality.configure, text=quality, text_color=quality_color)
+        if hasattr(self, 'lbl_rf_detail'):
+            rf_text = self._format_rf_detail(s) if self.active_engine in ('tplink', 'huawei') else ''
+            rf_color = COLOR_5G if s.get('is_endc') else COLOR_LTE
+            self.ui_call(self.lbl_rf_detail.configure, text=rf_text, text_color=rf_color)
+        if hasattr(self, 'lbl_tech_badge'):
+            lte_cnt = (1 if s.get('lte_pcell') else 0) + len([c for c in (s.get('lte_scells') or []) if c.get('dl_bw_mhz') != 0])
+            nr_cnt = (1 if s.get('nr_pcell') else 0) + len([c for c in (s.get('nr_scells') or []) if c.get('dl_bw_mhz') != 0])
+            if s.get('is_endc'):
+                badge_txt, badge_fg, badge_bg = '5G EN-DC', '#042F2E', COLOR_5G
+            elif nr_active or nr_cnt > 0:
+                badge_txt, badge_fg, badge_bg = '5G NR', '#083344', COLOR_5G
+            elif lte_cnt >= 2:
+                badge_txt, badge_fg, badge_bg = '4G+ CA', '#082F49', COLOR_LTE
+            elif r4 > -140:
+                badge_txt, badge_fg, badge_bg = '4G LTE', COLOR_TEXT_MAIN, COLOR_SURFACE_MUTED
+            else:
+                badge_txt, badge_fg, badge_bg = '', COLOR_TEXT_MUTED, 'transparent'
+            self.ui_call(self.lbl_tech_badge.configure, text=badge_txt, text_color=badge_fg, fg_color=badge_bg)
+        # Keep alignment bars smoothly eased on every signal refresh too
+        best_r = r4 if r4 > -140 else r5
+        norm_r = max(0.0, min(1.0, (best_r + 125) / 60.0)) if best_r > -140 else 0.0
+        norm_s = max(0.0, min(1.0, (sn4 + 5) / 35.0)) if sn4 > -50 else 0.0
+        self.ui_call(self._set_meter_target, 'rsrp', norm_r)
+        self.ui_call(self._set_meter_target, 'sinr', norm_s)
 
     def refresh_signal(self):
         if not self.active_engine:
@@ -2178,7 +2714,7 @@ class RouterLockApp(ctk.CTk):
             return
 
         def _task():
-            self.is_running_task = True
+            self._set_task_busy(True, tr('Scanning towers...'))
             saved_hex = self.locked_hex_target
             saved_mode = self.locked_mode_target
             saved_nr = list(self.locked_nr_list)
@@ -2254,8 +2790,11 @@ class RouterLockApp(ctk.CTk):
                 self.apply_band_raw(saved_hex, saved_mode, saved_nr, silent=True, allow_reattach=True)
                 time.sleep(2.5)
                 self.refresh_signal()
+            except Exception as e:
+                self.log(tr('Error: {error}', error=e))
+                self._report_background_error(e)
             finally:
-                self.is_running_task = False
+                self._set_task_busy(False)
 
         threading.Thread(target=_task, daemon=True).start()
 
@@ -2293,7 +2832,7 @@ class RouterLockApp(ctk.CTk):
         target_ip = PING_SERVERS.get(self.ping_server_combo.get(), '1.1.1.1')
 
         def _task():
-            self.is_running_task = True
+            self._set_task_busy(True, tr('Benchmarking ping...'))
             try:
                 self.log(tr('Searching for the most stable band for gaming...'))
                 results = []
@@ -2315,8 +2854,11 @@ class RouterLockApp(ctk.CTk):
                     self.apply_band_raw(best_mask, '00', silent=False, allow_reattach=True)
                     time.sleep(3)
                     self.refresh_signal()
+            except Exception as e:
+                self.log(tr('Error: {error}', error=e))
+                self._report_background_error(e)
             finally:
-                self.is_running_task = False
+                self._set_task_busy(False)
 
         threading.Thread(target=_task, daemon=True).start()
 
@@ -2325,7 +2867,7 @@ class RouterLockApp(ctk.CTk):
             return
 
         def _task():
-            self.is_running_task = True
+            self._set_task_busy(True, tr('Benchmarking speed...'))
             try:
                 self.log(tr('Searching for the fastest band for downloads...'))
                 results = []
@@ -2347,8 +2889,11 @@ class RouterLockApp(ctk.CTk):
                     self.apply_band_raw(best_mask, '00', silent=False, allow_reattach=True)
                     time.sleep(3)
                     self.refresh_signal()
+            except Exception as e:
+                self.log(tr('Error: {error}', error=e))
+                self._report_background_error(e)
             finally:
-                self.is_running_task = False
+                self._set_task_busy(False)
 
         threading.Thread(target=_task, daemon=True).start()
 
@@ -2369,7 +2914,7 @@ def main():
     except Exception:
         details = traceback.format_exc()
         print(details, file=sys.stderr)
-        msgbox.showerror(APP_NAME, tr('The app could not start:') + '\n\n' + details)
+        msgbox.showerror(tr('Mawja'), tr('The app could not start:') + '\n\n' + details)
 
 
 if __name__ == '__main__':

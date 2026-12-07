@@ -1,0 +1,9 @@
+name = "ds1-router-lock-telemetry"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+GITHUB_REPO = "ds1s1s1/ds1-router-lock"
+
+# Configure the GitHub token as an encrypted Wrangler secret (never commit it):
+#   wrangler secret put GITHUB_TOKEN
