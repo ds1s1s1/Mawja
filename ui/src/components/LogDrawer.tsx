@@ -111,7 +111,7 @@ export function LogDrawer({ open, onToggle, logs, onClear, onCopy, t }: LogDrawe
                 const isWarn = !isErr && /warn|not supported|guarded|تحذير|غير مدعوم|aviso/i.test(entry.text);
                 const isOk = !isErr && !isWarn && /connected|locked|applied|sent|active|✓|بنجاح|تم/i.test(entry.text);
                 return (
-                  <div key={entry.id} className="flex items-start gap-2 break-words">
+                  <div key={entry.id} dir="ltr" className="flex items-start gap-2 break-words">
                     <span className="rf-num text-slate-600 shrink-0 select-none">[{entry.ts}]</span>
                     <span
                       className={
@@ -144,7 +144,7 @@ interface ToastStackProps {
 
 export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
   return (
-    <div className="fixed bottom-4 end-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm">
+    <div className="fixed bottom-14 end-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm">
       <AnimatePresence>
         {toasts.map((toast) => {
           const palette =
@@ -179,7 +179,7 @@ export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 6, scale: 0.96 }}
               transition={{ type: 'spring', stiffness: 380, damping: 28 }}
-              className={`pointer-events-auto flex items-start gap-2.5 rounded-xl border px-3 py-2.5 shadow-2xl shadow-black/60 backdrop-blur-md ${palette}`}
+              className={`pointer-events-auto flex items-start gap-2.5 rounded-xl border px-3 py-2.5 shadow-2xl shadow-black/60 ${palette}`}
             >
               <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${iconColor}`} />
               <p className="text-xs leading-snug flex-1">{toast.message}</p>

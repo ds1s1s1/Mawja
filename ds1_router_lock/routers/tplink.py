@@ -4,6 +4,7 @@ from base64 import b64decode
 import http.client
 import json
 import re
+import socket
 import threading
 import time
 
@@ -84,9 +85,13 @@ ACT_ERROR_CODES = {
     '9006': 'CMM_INVALID_PARAM_TYPE',
     '9007': 'CMM_INVALID_PARAM_VALUE',
     '9802': 'CMM_INVALID_CONFIG_FILE',
+    '9804': 'CMM_OBJECT_NOT_SUPPORTED',
     '9805': 'CMM_INSTANCE_NOT_FOUND',
     '9812': 'CMM_REACH_MAX_INSTANCE_NUM',
 }
+
+CONNECTED_LINK_STATES = ('2', '4')
+DISCONNECTED_LINK_STATES = ('0', '1', '3')
 
 # Verified NX600 DEV2_LTE_BAND_SEARCH scan enums (advanceLte.htm)
 BAND_SEARCH_ACTIONS = {
@@ -125,6 +130,11 @@ SAFE_DIAG_FIELDS = frozenset({
     'selectedMode', 'selectedBand', 'supportModeList', 'status', 'failCode',
     'networkPreferredModeSelected', 'networkPreferredModeOptionList',
     'antennaType', 'dataSwitchStatusBackup', 'dataSwitch',
+    'modelName', 'hardwareVersion', 'softwareVersion', 'LTE_SoftwareVersion', 'X_TP_ProductID',
+    'X_TP_FullconeNATEnabled', 'fullconeNATEnabled', 'maxMTUSize', 'connIPv6Enabled', 'connStatusV4',
+    'channel', 'operatingChannelBandwidth', 'autoChannelEnable', 'transmitPower',
+    'MUMIMOEnable', 'OFDMAEnable', 'TWTEnable', 'BSSColorEnable', 'X_TP_TxBFEnable',
+    'upTotalBW',
 })
 
 _EMPTY_STRS = ('', '--', 'None', 'none', 'null')
@@ -355,8 +365,40 @@ _CONNECTION_DROP_MARKERS = (
 )
 
 
+def _read_timeout_types():
+    types = [TimeoutError, socket.timeout]
+    if _requests is not None:
+        types.append(_requests.exceptions.ReadTimeout)
+    if _urllib3 is not None:
+        types.append(_urllib3.exceptions.ReadTimeoutError)
+    return tuple(types)
+
+
+_READ_TIMEOUT_TYPES = _read_timeout_types()
+
+
+def _is_read_timeout(err):
+    """Detect transient HTTPS read timeouts (e.g. during NX200/NX600 band scans)."""
+    seen = set()
+    queue = [err]
+    while queue:
+        cur = queue.pop(0)
+        if cur is None or id(cur) in seen:
+            continue
+        seen.add(id(cur))
+        if isinstance(cur, _READ_TIMEOUT_TYPES):
+            return True
+        if 'read timed out' in str(cur).lower() or 'readtimeout' in type(cur).__name__.lower():
+            return True
+        queue.append(getattr(cur, '__cause__', None))
+        queue.append(getattr(cur, '__context__', None))
+    return False
+
+
 def _is_connection_drop_error(err):
     """Detect idle keep-alive socket drops (e.g., RemoteDisconnected after ~5 min)."""
+    if _is_read_timeout(err):
+        return False
     seen = set()
     queue = [err]
     while queue:
@@ -466,8 +508,9 @@ class TPLinkController:
         self.timeout = timeout
         self.host_url = f'https://{self.ip}'
         self.locked_summary = 'Auto All Bands'
+        self.device_info = {}
         self.log_cb = log_callback
-        self._session_lock = threading.Lock()
+        self._session_lock = threading.RLock()
         self._last_logout_ts = 0.0
         self._first_dump_logged = False
         # Reused authorized router client and cached (cls, scheme, username, ip)
@@ -989,7 +1032,7 @@ class TPLinkController:
         return self._with_session(_op)
 
     def scan_native_bands(self, target='4g', poll_interval=2.0, initial_delay=0.5,
-                          max_attempts=90, on_progress=None):
+                          max_attempts=90, on_progress=None, request_timeout=28.0):
         """User-initiated native router band scan on DEV2_LTE_BAND_SEARCH (action=3/4).
 
         Must only be invoked on explicit user action (never during passive polling).
@@ -1002,63 +1045,103 @@ class TPLinkController:
 
         def _op(router):
             act_cls = self._get_real_act_item_cls(router)
-            self._exec_act(
-                router, act_cls.SET, 'DEV2_LTE_BAND_SEARCH', LTE_STACK,
-                format_ex_attrs({'action': action_code}),
-                require_data=False,
-            )
-            if initial_delay > 0:
-                time.sleep(initial_delay)
+            orig_timeout = getattr(router, 'timeout', None)
+            req_obj = getattr(router, 'req', None)
+            orig_req_timeout = getattr(req_obj, 'timeout', None) if req_obj is not None else None
+            scan_timeout = max(float(request_timeout), float(orig_timeout or 12))
+            if hasattr(router, 'timeout'):
+                router.timeout = scan_timeout
+            if req_obj is not None and hasattr(req_obj, 'timeout'):
+                req_obj.timeout = scan_timeout
 
-            last_status = 'IDLE'
-            for attempt in range(1, attempts_limit + 1):
-                _, items = self._exec_act(
-                    router, act_cls.GET, 'DEV2_LTE_BAND_SEARCH', LTE_STACK, [],
-                    require_data=True,
-                )
-                obj = items[0]
-                status_code = str(obj.get('status', '0')).strip()
-                status_name = BAND_SEARCH_STATUS.get(status_code, status_code)
-                last_status = status_name
+            try:
+                try:
+                    self._exec_act(
+                        router, act_cls.SET, 'DEV2_LTE_BAND_SEARCH', LTE_STACK,
+                        format_ex_attrs({'action': action_code}),
+                        require_data=False,
+                    )
+                except Exception as exc:
+                    if not _is_read_timeout(exc):
+                        raise
+                    self._log(f'[TP-Link] Native {target_key.upper()} scan start timed out; continuing to poll...')
 
-                if on_progress:
+                if initial_delay > 0:
+                    time.sleep(initial_delay)
+
+                last_status = 'IDLE'
+                for attempt in range(1, attempts_limit + 1):
                     try:
-                        on_progress(attempt, attempts_limit, status_name)
-                    except Exception:
-                        pass
+                        _, items = self._exec_act(
+                            router, act_cls.GET, 'DEV2_LTE_BAND_SEARCH', LTE_STACK, [],
+                            require_data=True,
+                        )
+                    except Exception as exc:
+                        if _is_read_timeout(exc):
+                            last_status = 'TIMEOUT_RETRY'
+                            if on_progress:
+                                try:
+                                    on_progress(attempt, attempts_limit, last_status)
+                                except Exception:
+                                    pass
+                            if attempt >= attempts_limit:
+                                raise TPLinkActError(
+                                    f'Native band scan timed out after {attempts_limit} attempts (last status={last_status})',
+                                    code='SCAN_TIMEOUT', oid='DEV2_LTE_BAND_SEARCH',
+                                ) from exc
+                            if poll_interval > 0:
+                                time.sleep(poll_interval)
+                            continue
+                        raise
 
-                if status_code == '2':  # SUCC
-                    raw_list = str(obj.get('bandList', ''))
-                    entries = parse_band_list(raw_list)
-                    return {
-                        'target': target_key,
-                        'status': 'SUCC',
-                        'bands': entries,
-                        'current_isp_bands': [e for e in entries if e['current_isp']],
-                        'raw_band_list': raw_list,
-                    }
+                    obj = items[0]
+                    status_code = str(obj.get('status', '0')).strip()
+                    status_name = BAND_SEARCH_STATUS.get(status_code, status_code)
+                    last_status = status_name
 
-                if status_code == '3':  # FAIL
-                    fail_code = str(obj.get('failCode', '0')).strip()
-                    reason = BAND_SEARCH_FAIL_CODES.get(fail_code, f'Unknown error ({fail_code})')
-                    raise TPLinkActError(
-                        f'Native band scan failed (failCode={fail_code}: {reason})',
-                        code=fail_code, oid='DEV2_LTE_BAND_SEARCH',
-                    )
+                    if on_progress:
+                        try:
+                            on_progress(attempt, attempts_limit, status_name)
+                        except Exception:
+                            pass
 
-                # IDLE (0), SEARCHING (1), CANCELLING (4), or unknown: treat as nonterminal with timeout
-                if attempt >= attempts_limit:
-                    raise TPLinkActError(
-                        f'Native band scan timed out after {attempts_limit} attempts (last status={last_status})',
-                        code='SCAN_TIMEOUT', oid='DEV2_LTE_BAND_SEARCH',
-                    )
-                if poll_interval > 0:
-                    time.sleep(poll_interval)
+                    if status_code == '2':  # SUCC
+                        raw_list = str(obj.get('bandList', ''))
+                        entries = parse_band_list(raw_list)
+                        return {
+                            'target': target_key,
+                            'status': 'SUCC',
+                            'bands': entries,
+                            'current_isp_bands': [e for e in entries if e['current_isp']],
+                            'raw_band_list': raw_list,
+                        }
 
-            raise TPLinkActError(
-                f'Native band scan timed out after {attempts_limit} attempts (last status={last_status})',
-                code='SCAN_TIMEOUT', oid='DEV2_LTE_BAND_SEARCH',
-            )
+                    if status_code == '3':  # FAIL
+                        fail_code = str(obj.get('failCode', '0')).strip()
+                        reason = BAND_SEARCH_FAIL_CODES.get(fail_code, f'Unknown error ({fail_code})')
+                        raise TPLinkActError(
+                            f'Native band scan failed (failCode={fail_code}: {reason})',
+                            code=fail_code, oid='DEV2_LTE_BAND_SEARCH',
+                        )
+
+                    # IDLE (0), SEARCHING (1), CANCELLING (4), or unknown: treat as nonterminal with timeout
+                    if attempt >= attempts_limit:
+                        raise TPLinkActError(
+                            f'Native band scan timed out after {attempts_limit} attempts (last status={last_status})',
+                            code='SCAN_TIMEOUT', oid='DEV2_LTE_BAND_SEARCH',
+                        )
+                    if poll_interval > 0:
+                        time.sleep(poll_interval)
+
+                raise TPLinkActError(
+                    f'Native band scan timed out after {attempts_limit} attempts (last status={last_status})',
+                    code='SCAN_TIMEOUT', oid='DEV2_LTE_BAND_SEARCH',
+                )
+            finally:
+                if orig_timeout is not None and hasattr(router, 'timeout'):
+                    router.timeout = orig_timeout
+                if req_obj is not None and orig_req_timeout is not None and hasattr(req_obj, 'timeout'):
+                    req_obj.timeout = orig_req_timeout
 
         return self._with_session(_op)
 
@@ -1183,7 +1266,8 @@ class TPLinkController:
             act_cls = self._get_real_act_item_cls(router)
             initial_links = self._read_optional_full(router, act_cls.GET, 'DEV2_LTE_LINK_CFG', LTE_STACK)
             initial_status = str(initial_links[0].get('connectStatus', '')).strip() if initial_links else ''
-            connected_states = ('2',) if initial_status == '2' else ('1', '2')
+            # NX200 FW 1.3.0 reports connectStatus='4' for connected data and '1' for disconnected; '2' on older builds.
+            connected_states = (initial_status,) if initial_status in CONNECTED_LINK_STATES else CONNECTED_LINK_STATES
 
             self._exec_act(
                 router, act_cls.SET, 'DEV2_LTE_WAN_CFG', LTE_STACK,
@@ -1195,7 +1279,7 @@ class TPLinkController:
             while time.monotonic() < drop_deadline:
                 links = self._read_optional_full(router, act_cls.GET, 'DEV2_LTE_LINK_CFG', LTE_STACK)
                 st = str(links[0].get('connectStatus', '')).strip() if links else ''
-                if st in ('0', '3'):
+                if st in DISCONNECTED_LINK_STATES:
                     break
                 if poll_interval > 0:
                     time.sleep(poll_interval)
@@ -1217,6 +1301,325 @@ class TPLinkController:
                     return False
                 if poll_interval > 0:
                     time.sleep(poll_interval)
+
+        return self._with_session(_op)
+
+    def wait_for_attach(self, *, require_nr=False, timeout=15.0, poll_interval=1.0):
+        """Poll DEV2_LTE_LINK_CFG (connectStatus in 2/4) and optionally NR attachment."""
+        def _op(router):
+            act_cls = self._get_real_act_item_cls(router)
+            start = time.monotonic()
+            deadline = start + max(0.0, float(timeout))
+            last_status = ''
+            nr_attached = False
+            while True:
+                links = self._read_optional_full(router, act_cls.GET, 'DEV2_LTE_LINK_CFG', LTE_STACK)
+                last_status = str(links[0].get('connectStatus', '')).strip() if links else ''
+                is_conn = last_status in CONNECTED_LINK_STATES
+                nr_attached = False
+                if is_conn and require_nr:
+                    raw_cells = self._read_optional_full(router, act_cls.GL, 'DEV2_LTE_SERVING_CELL_INFO', LIST_STACK)
+                    cells = self._parse_serving_cells(raw_cells)
+                    nr_attached = any(c.get('nt') == 8 and (c.get('pci') or c.get('rsrp')) for c in cells)
+                if is_conn and (not require_nr or nr_attached):
+                    return {
+                        'connected': True,
+                        'connect_status': last_status,
+                        'nr_attached': nr_attached,
+                        'elapsed': round(time.monotonic() - start, 2),
+                    }
+                if time.monotonic() >= deadline:
+                    return {
+                        'connected': is_conn,
+                        'connect_status': last_status,
+                        'nr_attached': nr_attached,
+                        'elapsed': round(time.monotonic() - start, 2),
+                    }
+                if poll_interval > 0:
+                    time.sleep(poll_interval)
+
+        return self._with_session(_op)
+
+    def get_device_info(self):
+        """Read hardware/firmware identity from DEV2_DEV_INFO (PSTACK 0,0,0,0,0,0)."""
+        def _op(router):
+            act_cls = self._get_real_act_item_cls(router)
+            items = self._read_optional_full(router, act_cls.GET, 'DEV2_DEV_INFO', PSTACK)
+            raw = items[0] if items and isinstance(items[0], dict) else {}
+            info = {
+                'model_name': str(raw.get('modelName', '') or '').strip(),
+                'hardware_version': str(raw.get('hardwareVersion', '') or '').strip(),
+                'software_version': str(raw.get('softwareVersion', '') or '').strip(),
+                'lte_software_version': str(raw.get('LTE_SoftwareVersion', '') or '').strip(),
+                'product_id': str(raw.get('X_TP_ProductID', '') or '').strip(),
+            }
+            self.device_info = info
+            if info.get('model_name') or info.get('software_version'):
+                self._log(f'[NX600 Diag] DEV2_DEV_INFO: {project_safe_diag(raw)}')
+            return info
+
+        return self._with_session(_op)
+
+    def get_fullcone_nat(self):
+        """Read Full-Cone NAT status from DEV2_NAT_INTFSET and DEV2_ADT_WAN."""
+        def _op(router):
+            act_cls = self._get_real_act_item_cls(router)
+            nat_items = self._read_optional_full(router, act_cls.GL, 'DEV2_NAT_INTFSET', LIST_STACK)
+            wan_items = self._read_optional_full(router, act_cls.GL, 'DEV2_ADT_WAN', LIST_STACK)
+
+            nat_entry = None
+            for row in nat_items:
+                if isinstance(row, dict) and 'X_TP_FullconeNATEnabled' in row:
+                    nat_entry = row
+                    if 'wan' in str(row.get('interface', '')).lower() or 'lte' in str(row.get('name', '')).lower():
+                        break
+
+            wan_entry = None
+            for row in wan_items:
+                if isinstance(row, dict) and 'fullconeNATEnabled' in row:
+                    wan_entry = row
+                    if str(row.get('connStatusV4', '')).lower() == 'connected' or 'lte' in str(row.get('accessMode', '')).lower():
+                        break
+
+            nat_val = str((nat_entry or {}).get('X_TP_FullconeNATEnabled', '')).strip()
+            wan_val = str((wan_entry or {}).get('fullconeNATEnabled', '')).strip()
+            enabled = (nat_val == '1') or (wan_val == '1')
+            supported = (nat_entry is not None) or (wan_entry is not None)
+            return {
+                'supported': supported,
+                'enabled': enabled,
+                'nat_intf_enabled': nat_val == '1' if nat_entry is not None else None,
+                'wan_enabled': wan_val == '1' if wan_entry is not None else None,
+                'nat_stack': str((nat_entry or {}).get('__stack', '') or LIST_STACK),
+                'wan_stack': str((wan_entry or {}).get('__stack', '') or LIST_STACK),
+            }
+
+        return self._with_session(_op)
+
+    def set_fullcone_nat(self, enable=True):
+        """Toggle Full-Cone NAT on DEV2_NAT_INTFSET / DEV2_ADT_WAN with readback."""
+        target = '1' if enable else '0'
+
+        def _op(router):
+            act_cls = self._get_real_act_item_cls(router)
+            nat_items = self._read_optional_full(router, act_cls.GL, 'DEV2_NAT_INTFSET', LIST_STACK)
+            wan_items = self._read_optional_full(router, act_cls.GL, 'DEV2_ADT_WAN', LIST_STACK)
+
+            nat_entry = next((r for r in nat_items if isinstance(r, dict) and 'X_TP_FullconeNATEnabled' in r), None)
+            wan_entry = next((r for r in wan_items if isinstance(r, dict) and 'fullconeNATEnabled' in r), None)
+            if nat_entry is None and wan_entry is None:
+                raise TPLinkActError(
+                    'Full-Cone NAT attributes are absent on this TP-Link firmware.',
+                    code='9804', oid='DEV2_NAT_INTFSET',
+                )
+
+            if nat_entry is not None:
+                nat_stack = str(nat_entry.get('__stack') or LIST_STACK)
+                self._exec_act(
+                    router, act_cls.SET, 'DEV2_NAT_INTFSET', nat_stack,
+                    format_ex_attrs({'X_TP_FullconeNATEnabled': target}),
+                    require_data=False,
+                )
+            if wan_entry is not None:
+                wan_stack = str(wan_entry.get('__stack') or LIST_STACK)
+                self._exec_act(
+                    router, act_cls.SET, 'DEV2_ADT_WAN', wan_stack,
+                    format_ex_attrs({'fullconeNATEnabled': target}),
+                    require_data=False,
+                )
+
+            # Follow-up readback verification
+            if nat_entry is not None:
+                check_nat = self._read_optional_full(router, act_cls.GL, 'DEV2_NAT_INTFSET', LIST_STACK)
+                matched = next((r for r in check_nat if isinstance(r, dict) and 'X_TP_FullconeNATEnabled' in r), {})
+                if str(matched.get('X_TP_FullconeNATEnabled', '')).strip() != target:
+                    raise TPLinkActError('DEV2_NAT_INTFSET Full-Cone NAT readback mismatch',
+                                         code='READBACK_MISMATCH', oid='DEV2_NAT_INTFSET')
+            if wan_entry is not None:
+                check_wan = self._read_optional_full(router, act_cls.GL, 'DEV2_ADT_WAN', LIST_STACK)
+                matched_w = next((r for r in check_wan if isinstance(r, dict) and 'fullconeNATEnabled' in r), {})
+                if str(matched_w.get('fullconeNATEnabled', '')).strip() != target:
+                    raise TPLinkActError('DEV2_ADT_WAN Full-Cone NAT readback mismatch',
+                                         code='READBACK_MISMATCH', oid='DEV2_ADT_WAN')
+            return {'enabled': bool(enable)}
+
+        return self._with_session(_op)
+
+    def get_iqos_status(self):
+        """Read DEV2_IQOS at PSTACK (0,0,0,0,0,0)."""
+        def _op(router):
+            act_cls = self._get_real_act_item_cls(router)
+            items = self._read_optional_full(router, act_cls.GET, 'DEV2_IQOS', PSTACK)
+            raw = items[0] if items and isinstance(items[0], dict) else {}
+            if not raw:
+                return {'supported': False, 'enabled': False, 'raw': {}}
+            return {
+                'supported': True,
+                'enabled': str(raw.get('enable', '0')).strip() == '1',
+                'up_total_bw': _clean_int_str(raw.get('upTotalBW')) or '',
+                'raw': project_safe_diag(raw),
+            }
+
+        return self._with_session(_op)
+
+    def disable_iqos(self):
+        """Disable DEV2_IQOS (enable='0') via full-attribute SET + readback check."""
+        def _op(router):
+            act_cls = self._get_real_act_item_cls(router)
+            _, items = self._exec_act(router, act_cls.GET, 'DEV2_IQOS', PSTACK, [], require_data=True)
+            cur = dict(items[0])
+            writable = {}
+            for k, v in cur.items():
+                if k.startswith('__') or k in ('stack', 'pstack'):
+                    continue
+                writable[k] = '0' if k == 'enable' else ('' if v is None else str(v))
+            writable['enable'] = '0'
+            self._exec_act(router, act_cls.SET, 'DEV2_IQOS', PSTACK, format_ex_attrs(writable), require_data=False)
+
+            _, check = self._exec_act(router, act_cls.GET, 'DEV2_IQOS', PSTACK, [], require_data=True)
+            if str(check[0].get('enable', '')).strip() != '0':
+                raise TPLinkActError('DEV2_IQOS disable readback mismatch',
+                                     code='READBACK_MISMATCH', oid='DEV2_IQOS')
+            self._log('[TP-Link] DEV2_IQOS disabled (enable=0) for full upload & HWNAT throughput.')
+            return {'enabled': False}
+
+        return self._with_session(_op)
+
+    @staticmethod
+    def _mask_mac(mac):
+        s = str(mac or '').strip().upper()
+        parts = s.split(':') if ':' in s else (s.split('-') if '-' in s else [])
+        if len(parts) == 6:
+            return f'{parts[0]}:{parts[1]}:**:**:{parts[4]}:{parts[5]}'
+        return '**' if s else ''
+
+    def _read_wifi_5ghz_health(self, router):
+        """Internal helper reading 5 GHz radio, AP flags, and clients on an already-locked session."""
+        act_cls = self._get_real_act_item_cls(router)
+        radios = self._read_optional_full(router, act_cls.GL, 'DEV2_WIFI_RADIO', LIST_STACK)
+        aps = self._read_optional_full(router, act_cls.GL, 'DEV2_WIFI_AP', LIST_STACK)
+        assocs = self._read_optional_full(router, act_cls.GL, 'DEV2_WIFI_ASSOC_DEV', LIST_STACK)
+
+        radio_5g = None
+        for r in radios:
+            if not isinstance(r, dict):
+                continue
+            band_f = str(r.get('operatingFrequencyBand', '')).lower()
+            ch = _clean_numeric(r.get('channel'))
+            if '5g' in band_f or (ch is not None and ch >= 36):
+                radio_5g = r
+                break
+        if radio_5g is None and radios:
+            radio_5g = radios[-1] if isinstance(radios[-1], dict) else {}
+        if radio_5g is None:
+            return {'supported': False, 'clients': [], 'weak_count': 0}
+
+        radio_stack = str(radio_5g.get('__stack') or LIST_STACK)
+        radio_prefix = ','.join(radio_stack.split(',')[:2])
+        ap_5g = None
+        for a in aps:
+            if not isinstance(a, dict):
+                continue
+            st = str(a.get('__stack') or '')
+            if radio_prefix and st.startswith(radio_prefix):
+                ap_5g = a
+                break
+        if ap_5g is None:
+            ap_5g = next((a for a in aps if isinstance(a, dict) and 'OFDMAEnable' in a), aps[0] if aps else {})
+
+        clients = []
+        for dev in assocs:
+            if not isinstance(dev, dict):
+                continue
+            rssi_num = _clean_numeric(dev.get('signalStrength') if dev.get('signalStrength') is not None else dev.get('RSSI'))
+            rssi_dbm = int(round(rssi_num)) if rssi_num is not None else None
+            dl_phy = _clean_numeric(dev.get('lastDataDownlinkRate') or dev.get('X_TP_DownlinkRate'))
+            ul_phy = _clean_numeric(dev.get('lastDataUplinkRate') or dev.get('X_TP_UplinkRate'))
+            # Firmware often reports Kbps (e.g. 1201000) or Mbps (e.g. 866)
+            dl_mbps = round(dl_phy / 1000.0, 1) if (dl_phy is not None and dl_phy > 10000) else (round(dl_phy, 1) if dl_phy is not None else None)
+            ul_mbps = round(ul_phy / 1000.0, 1) if (ul_phy is not None and ul_phy > 10000) else (round(ul_phy, 1) if ul_phy is not None else None)
+            clients.append({
+                'hostname': str(dev.get('X_TP_HostName') or dev.get('hostName') or dev.get('deviceName') or 'Wi-Fi Client').strip(),
+                'mac_masked': self._mask_mac(dev.get('MACAddress')),
+                'rssi_dbm': rssi_dbm,
+                'dl_phy_mbps': dl_mbps,
+                'ul_phy_mbps': ul_mbps,
+                'weak_signal': rssi_dbm is not None and rssi_dbm < -70,
+            })
+
+        weak_count = sum(1 for c in clients if c['weak_signal'])
+        return {
+            'supported': True,
+            'radio_stack': radio_stack,
+            'ap_stack': str((ap_5g or {}).get('__stack') or LIST_STACK),
+            'channel': _clean_int_str(radio_5g.get('channel')) or 'Auto',
+            'auto_channel': str(radio_5g.get('autoChannelEnable', '1')).strip() == '1',
+            'bandwidth': str(radio_5g.get('operatingChannelBandwidth', 'Auto') or 'Auto').strip(),
+            'tx_power': str(radio_5g.get('transmitPower', '') or '').strip(),
+            'mu_mimo': str((ap_5g or {}).get('MUMIMOEnable', '0')).strip() == '1',
+            'ofdma': str((ap_5g or {}).get('OFDMAEnable', '0')).strip() == '1',
+            'twt': str((ap_5g or {}).get('TWTEnable', '0')).strip() == '1',
+            'bss_color': str((ap_5g or {}).get('BSSColorEnable', '0')).strip() == '1',
+            'txbf': str((ap_5g or {}).get('X_TP_TxBFEnable', '0')).strip() == '1',
+            'clients': clients,
+            'weak_count': weak_count,
+        }
+
+    def get_wifi_5ghz_health(self):
+        """Read 5 GHz Wi-Fi radio, AP flags (OFDMA/MU-MIMO/TWT), and associated client RSSI/PHY."""
+        return self._with_session(self._read_wifi_5ghz_health)
+
+    def set_wifi_5ghz_settings(self, *, ofdma=None, bandwidth=None, channel=None):
+        """Safely update 5 GHz OFDMA, channel width (80/160/Auto), or channel with readback."""
+        valid_bw = ('Auto', '20MHz', '40MHz', '80MHz', '160MHz')
+        if bandwidth is not None and bandwidth not in valid_bw:
+            raise ValueError(f'Invalid 5 GHz bandwidth: {bandwidth!r}')
+
+        def _op(router):
+            act_cls = self._get_real_act_item_cls(router)
+            radios = self._read_optional_full(router, act_cls.GL, 'DEV2_WIFI_RADIO', LIST_STACK)
+            aps = self._read_optional_full(router, act_cls.GL, 'DEV2_WIFI_AP', LIST_STACK)
+            radio_5g = next(
+                (r for r in radios if isinstance(r, dict) and ('5g' in str(r.get('operatingFrequencyBand', '')).lower()
+                 or (_clean_numeric(r.get('channel')) or 0) >= 36)),
+                radios[-1] if radios else None,
+            )
+            if not radio_5g:
+                raise TPLinkActError('5 GHz radio object not found', code='9805', oid='DEV2_WIFI_RADIO')
+            radio_stack = str(radio_5g.get('__stack') or LIST_STACK)
+            radio_prefix = ','.join(radio_stack.split(',')[:2])
+            ap_5g = next(
+                (a for a in aps if isinstance(a, dict) and str(a.get('__stack') or '').startswith(radio_prefix)),
+                next((a for a in aps if isinstance(a, dict) and 'OFDMAEnable' in a), None),
+            )
+
+            radio_updates = {}
+            if bandwidth is not None:
+                radio_updates['operatingChannelBandwidth'] = str(bandwidth)
+            if channel is not None:
+                ch_str = str(channel).strip()
+                if ch_str.lower() == 'auto':
+                    radio_updates['autoChannelEnable'] = '1'
+                elif ch_str.isdigit() and 36 <= int(ch_str) <= 177:
+                    radio_updates['autoChannelEnable'] = '0'
+                    radio_updates['channel'] = ch_str
+                else:
+                    raise ValueError(f'Invalid 5 GHz channel: {channel!r}')
+
+            if radio_updates:
+                self._exec_act(
+                    router, act_cls.SET, 'DEV2_WIFI_RADIO', radio_stack,
+                    format_ex_attrs(radio_updates), require_data=False,
+                )
+
+            if ofdma is not None and ap_5g is not None:
+                ap_stack = str(ap_5g.get('__stack') or LIST_STACK)
+                self._exec_act(
+                    router, act_cls.SET, 'DEV2_WIFI_AP', ap_stack,
+                    format_ex_attrs({'OFDMAEnable': '1' if ofdma else '0'}), require_data=False,
+                )
+
+            return self._read_wifi_5ghz_health(router)
 
         return self._with_session(_op)
 

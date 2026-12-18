@@ -21,52 +21,35 @@ export function AnimatedSignalBar({ value, peakValue = null, accent, height = 8 
   const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
   const peakClamped = peakValue != null && Number.isFinite(peakValue) ? Math.max(0, Math.min(1, peakValue)) : null;
   const [from, to, peakColor] = ACCENT_COLORS[accent];
-  const gradId = `mbar-${accent}`;
 
   return (
-    <div className="relative w-full" dir="ltr">
-      <svg
-        className="w-full block overflow-visible"
-        height={height}
-        viewBox={`0 0 100 ${height}`}
-        preserveAspectRatio="none"
-        aria-hidden="true"
-      >
-        <defs>
-          <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor={from} />
-            <stop offset="100%" stopColor={to} />
-          </linearGradient>
-        </defs>
-        <rect
-          x={0}
-          y={0}
-          width={100}
-          height={height}
-          rx={height / 2}
-          fill="#0B1220"
-          stroke="#1B2840"
-          strokeWidth={0.45}
-        />
-        <motion.rect
-          x={0}
-          y={0}
-          height={height}
-          rx={height / 2}
-          fill={`url(#${gradId})`}
-          initial={false}
-          animate={{ width: clamped > 0 ? Math.max(2.5, clamped * 100) : 0 }}
-          transition={{ type: 'spring', stiffness: 180, damping: 24, mass: 0.65 }}
-        />
-      </svg>
+    <div
+      className="relative w-full rounded-full overflow-hidden bg-[#0B1220] border border-white/10"
+      style={{ height }}
+      dir="ltr"
+      aria-hidden="true"
+    >
+      {/* Composite-only GPU scaleX bar (zero layout width/left thrashing) */}
+      <motion.div
+        className="h-full w-full rounded-full origin-left"
+        style={{ background: `linear-gradient(90deg, ${from}, ${to})` }}
+        initial={false}
+        animate={{ scaleX: clamped > 0 ? Math.max(0.025, clamped) : 0 }}
+        transition={{ type: 'spring', bounce: 0, duration: 0.28 }}
+      />
       {peakClamped != null && peakClamped > 0.01 && (
         <motion.span
           initial={false}
-          animate={{ left: `${peakClamped * 100}%` }}
-          transition={{ type: 'spring', stiffness: 240, damping: 26 }}
-          style={{ backgroundColor: peakColor }}
-          className="absolute -top-0.5 -bottom-0.5 w-[2px] -translate-x-1/2 rounded-full shadow-sm pointer-events-none"
-        />
+          animate={{ transform: `translateX(${peakClamped * 100}%)` }}
+          transition={{ type: 'spring', bounce: 0, duration: 0.26 }}
+          style={{ left: 0 }}
+          className="absolute inset-y-0 w-full pointer-events-none"
+        >
+          <span
+            style={{ backgroundColor: peakColor }}
+            className="block w-[2px] h-full -translate-x-1/2 rounded-full"
+          />
+        </motion.span>
       )}
     </div>
   );
@@ -149,7 +132,7 @@ export function ArcSignalGauge({
             transform={`rotate(150 ${size / 2} ${size / 2})`}
             initial={false}
             animate={{ strokeDashoffset: sweep * (1 - clamped) }}
-            transition={{ type: 'spring', stiffness: 155, damping: 22, mass: 0.7 }}
+            transition={{ type: 'spring', bounce: 0, duration: 0.34 }}
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center pt-1 pointer-events-none">

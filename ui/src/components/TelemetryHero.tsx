@@ -150,7 +150,7 @@ export function TelemetryHero({
       {/* Per-Carrier CA / EN-DC Telemetry Strip (zero 0MHz ghosts) */}
       <div className="instrument-card rounded-xl px-3.5 py-1.5 min-h-[34px] flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0 rf-num">
-          {totalCarriers === 0 && !signal?.rx_formatted ? (
+          {!connected || (totalCarriers === 0 && !signal?.rx_formatted) ? (
             <span className="text-slate-500 font-sans text-xs">
               {connected ? t('RF Telemetry') : t('Awaiting router telemetry')}
             </span>
@@ -231,7 +231,7 @@ export function TelemetryHero({
         </div>
 
         <div className="flex items-center gap-2 ms-auto">
-          {signal?.rx_formatted && (
+          {connected && signal?.rx_formatted && (
             <div className="rf-num flex items-center gap-1.5 bg-[#080D18] border border-[#1B2840] px-2.5 py-0.5 rounded-md">
               <ArrowDownUp className="w-3 h-3 text-cyan-400" />
               <span className="text-emerald-300 font-medium">{signal.rx_formatted}</span>
@@ -257,12 +257,12 @@ export function TelemetryHero({
       {task.busy && (
         <div className="h-[2px] w-full rounded-full bg-slate-900 overflow-hidden -mt-1">
           <motion.div
-            className="h-full bg-gradient-to-r from-amber-500 via-cyan-400 to-emerald-400"
-            initial={{ width: '14%' }}
+            className="h-full w-full origin-left bg-gradient-to-r from-amber-500 via-cyan-400 to-emerald-400"
+            initial={false}
             animate={
               typeof task.progress === 'number'
-                ? { width: `${Math.max(5, Math.min(100, task.progress * 100))}%` }
-                : { x: ['-100%', '260%'], width: '36%' }
+                ? { scaleX: Math.max(0.05, Math.min(1, task.progress)), x: '0%' }
+                : { scaleX: 0.36, x: ['-40%', '100%'] }
             }
             transition={
               typeof task.progress === 'number'

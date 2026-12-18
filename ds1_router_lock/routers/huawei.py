@@ -480,7 +480,8 @@ class HuaweiController:
             return False
         return False
 
-    def _classify_and_handle_error_unlocked(self, endpoint, exc):
+    def _classify_and_handle_error_unlocked(self, endpoint, exc, *, cache_key=None, cache_unsupported=True):
+        key = cache_key or endpoint
         code = extract_huawei_error_code(exc)
         if code in CREDENTIAL_ERROR_CODES:
             raise HuaweiAuthError(
@@ -490,7 +491,8 @@ class HuaweiController:
         if code in UNSUPPORTED_CODES or (
             huawei_exc and isinstance(exc, huawei_exc.ResponseErrorNotSupportedException)
         ):
-            self._capability_cache[endpoint] = 'F'
+            if cache_unsupported:
+                self._capability_cache[key] = 'F'
             raise HuaweiUnsupportedError(
                 f'{endpoint} is unsupported on this firmware (code {code or "unsupported"}).',
                 code=code or '-1', endpoint=endpoint,
@@ -518,7 +520,7 @@ class HuaweiController:
             # CRITICAL: 100003 on H155-383 usually means permission-gated on a healthy session.
             # Check state-login before assuming session expiry!
             if self._is_state_logged_in_unlocked():
-                self._capability_cache[endpoint] = 'E'
+                self._capability_cache[key] = 'E'
                 raise HuaweiPermissionError(
                     f'{endpoint} is permission-gated on this account/firmware (code 100003).',
                     code='100003', endpoint=endpoint,
@@ -529,11 +531,13 @@ class HuaweiController:
             ) from exc
         raise HuaweiError(f'{endpoint} failed: {exc}', code=code, endpoint=endpoint) from exc
 
-    def _call(self, endpoint, func, *, allow_cached_skip=True, max_reauth=1):
+    def _call(self, endpoint, func, *, allow_cached_skip=True, max_reauth=1,
+              cache_key=None, cache_unsupported=True):
         """Execute func(conn, client) with capability caching and bounded session retry."""
+        key = cache_key or endpoint
         with self._lock:
             if allow_cached_skip:
-                cap = self._capability_cache.get(endpoint)
+                cap = self._capability_cache.get(key)
                 if cap == 'E':
                     raise HuaweiPermissionError(
                         f'{endpoint} is permission-gated (cached 100003).',
@@ -551,13 +555,15 @@ class HuaweiController:
             for attempt in range(max_reauth + 1):
                 try:
                     result = func(self.connection, self.client)
-                    self._capability_cache[endpoint] = 'A'
+                    self._capability_cache[key] = 'A'
                     return result
                 except HuaweiError:
                     raise
                 except Exception as exc:
                     try:
-                        self._classify_and_handle_error_unlocked(endpoint, exc)
+                        self._classify_and_handle_error_unlocked(
+                            endpoint, exc, cache_key=key, cache_unsupported=cache_unsupported
+                        )
                     except HuaweiSessionExpiredError:
                         if attempt >= max_reauth:
                             raise
@@ -822,8 +828,29 @@ class HuaweiController:
             if mask:
                 payload['NRBand'] = f'{mask:X}'
 
-        self._call('net/net-mode', lambda conn, _cli: conn.post_set('net/net-mode', payload),
-                   allow_cached_skip=False)
+        try:
+            self._call(
+                'net/net-mode',
+                lambda conn, _cli: conn.post_set('net/net-mode', payload),
+                allow_cached_skip=False,
+                cache_key='POST:net/net-mode',
+                cache_unsupported=False,
+            )
+        except HuaweiError as exc:
+            safe_sw = project_safe_diag(self._feature_switches)
+            safe_cur = project_safe_diag(curr_net)
+            safe_sent = {k: payload[k] for k in ('NetworkMode', 'NetworkBand', 'LTEBand') if k in payload}
+            self._log(
+                f'[Huawei] net/net-mode write rejected ({exc.code or type(exc).__name__}): '
+                f'switches={safe_sw} current={safe_cur} sent={safe_sent}'
+            )
+            if isinstance(exc, HuaweiUnsupportedError) and exc.code == '-1':
+                raise HuaweiUnsupportedError(
+                    'POST net/net-mode rejected (code -1): firmware may disable manual band writes '
+                    'or reject one of the selected bands/mode.',
+                    code='-1', endpoint='net/net-mode',
+                ) from exc
+            raise
 
         # Follow-up readback verification (compare hex numerically, not string equality)
         check = self.get_net_mode()

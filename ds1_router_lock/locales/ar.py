@@ -361,6 +361,13 @@ STRINGS = {
     'Error: {error}': 'خطأ: {error}',
     'The app could not start:': 'تعذّر تشغيل البرنامج:',
 
+    # Constants (4G+5G presets & DNS)
+    'Fastest 5G download on STC (349-378 Mbps verified)': 'أسرع تنزيل 5G على STC (مثبت 349-378 Mbps)',
+    'High-balance 5G CA with low bufferbloat': 'دمج 5G متوازن مع ثبات ضغط منخفض',
+    '5G CA preserving high upload with B28 anchor': 'دمج 5G يحافظ على الرفع العالي مع B28',
+    'Mobily 5G high-capacity CA': 'دمج 5G عالي السعة لشبكة موبايلي',
+    'OpenDNS, fast regional resolution': 'OpenDNS، استجابة إقليمية سريعة',
+
     # Router backends
     'The TP-Link library is not installed. Run: py -m pip install tplinkrouterc6u':
         'مكتبة TP-Link غير مثبتة! نفّذ: py -m pip install tplinkrouterc6u',

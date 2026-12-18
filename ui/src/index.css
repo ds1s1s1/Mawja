@@ -3,10 +3,10 @@
 @theme {
   --font-sans: "IBM Plex Sans Arabic", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", "Consolas", ui-monospace, SFMono-Regular, monospace;
-  --color-obsidian: #060A12;
-  --color-surface: #0D1424;
-  --color-well: #080D18;
-  --color-hairline: #1B2840;
+  --color-obsidian: #090C11;
+  --color-surface: #0F141D;
+  --color-well: #141B27;
+  --color-hairline: rgba(248, 250, 252, 0.08);
 }
 
 @layer base {
@@ -14,17 +14,18 @@
   body,
   #root {
     height: 100%;
-    background-color: #060A12;
+    background-color: #090C11;
     color: #F8FAFC;
     font-family: var(--font-sans);
+    font-optical-sizing: auto;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
   }
 
-  /* Arabic RTL rules: never break joined Arabic glyphs with letter-spacing */
+  /* Arabic RTL rules: zero letter-spacing so joined Arabic glyphs never break */
   html[dir="rtl"] body {
     letter-spacing: 0;
-    line-height: 1.55;
+    line-height: 1.6;
   }
 
   html[dir="rtl"] .tracking-tight,
@@ -36,10 +37,20 @@
     transform: scaleX(-1);
   }
 
+  /* WCAG 2.2 AAA visible focus ring across all interactive controls */
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  [role="tab"]:focus-visible,
+  [role="switch"]:focus-visible {
+    outline: 2px solid #38BDF8;
+    outline-offset: 2px;
+  }
+
   /* Custom thin dark scrollbars */
   * {
     scrollbar-width: thin;
-    scrollbar-color: #1E2D47 transparent;
+    scrollbar-color: #243044 transparent;
   }
 
   *::-webkit-scrollbar {
@@ -52,12 +63,12 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: #1E2D47;
+    background-color: #243044;
     border-radius: 9999px;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background-color: #314669;
+    background-color: #364763;
   }
 }
 
@@ -69,29 +80,15 @@
   unicode-bidi: isolate;
 }
 
-/* Layered precision instrument surfaces */
+/* Quiet neutral graphite instrument surfaces (no backdrop-blur/glow slop) */
 .instrument-card {
-  background: rgba(13, 20, 36, 0.85);
-  border: 1px solid #1B2840;
-  backdrop-filter: blur(12px);
+  background-color: #0F141D;
+  border: 1px solid rgba(248, 250, 252, 0.08);
 }
 
 .instrument-well {
-  background: rgba(8, 13, 24, 0.82);
-  border: 1px solid rgba(27, 40, 64, 0.92);
-}
-
-/* Dynamic subtle top ambient glow reacting to live link state */
-.aura-endc {
-  background: radial-gradient(58% 220px at 50% 0%, rgba(16, 185, 129, 0.13), rgba(34, 211, 238, 0.05) 48%, transparent 78%);
-}
-
-.aura-lte {
-  background: radial-gradient(55% 210px at 50% 0%, rgba(56, 189, 248, 0.11), rgba(37, 99, 235, 0.04) 50%, transparent 78%);
-}
-
-.aura-disconnected {
-  background: radial-gradient(50% 180px at 50% 0%, rgba(244, 63, 94, 0.07), transparent 72%);
+  background-color: #141B27;
+  border: 1px solid rgba(248, 250, 252, 0.07);
 }
 
 /* Signature quiet keycaps */
@@ -102,10 +99,9 @@
   line-height: 1;
   padding: 3px 6px;
   border-radius: 5px;
-  background: #080D18;
-  border: 1px solid #263652;
+  background: #090C11;
+  border: 1px solid rgba(248, 250, 252, 0.14);
   color: #CBD5E1;
-  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.45);
   direction: ltr;
   unicode-bidi: isolate;
 }
@@ -116,8 +112,7 @@ input[type="range"].mawja-slider {
   appearance: none;
   height: 6px;
   border-radius: 9999px;
-  background: #1B2840;
-  outline: none;
+  background: #1F2937;
 }
 
 input[type="range"].mawja-slider::-webkit-slider-thumb {
@@ -127,7 +122,7 @@ input[type="range"].mawja-slider::-webkit-slider-thumb {
   height: 14px;
   border-radius: 9999px;
   background: #38BDF8;
-  border: 2px solid #060A12;
+  border: 2px solid #090C11;
   cursor: pointer;
   transition: transform 0.12s ease;
 }

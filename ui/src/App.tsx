@@ -8,31 +8,39 @@ import { TelemetryHero } from './components/TelemetryHero';
 import { createTranslator } from './i18nExtra';
 import type {
   AlignmentData,
+  AntennaBenchRow,
   BenchmarkRow,
   BootstrapData,
   ConnectionState,
   CustomPreset,
+  DnsBenchRow,
   HistorySample,
+  Ipv4Ipv6Result,
   LangCode,
   LogEntry,
+  MtuProbeResult,
+  NatCgnatResult,
   NativeScanResult,
   NeighborCell,
+  OperatorRadarData,
   PingMatrixRow,
   ProfileEntry,
   SignalData,
   SimStatusData,
   SmsMessage,
   SpeedData,
+  SshHealthResult,
   TabKey,
   TaskStatus,
   ToastItem,
   TowerRow,
   WatchdogsState,
+  Wifi5GhzHealth,
 } from './types';
 
 const MAX_LOG_LINES = 500;
 const MAX_HISTORY_SAMPLES = 60;
-const TAB_ORDER: TabKey[] = ['bands', 'sector', 'speed', 'guards', 'gaming', 'help'];
+const TAB_ORDER: TabKey[] = ['bands', 'sector', 'speed', 'netlab', 'guards', 'gaming', 'help'];
 
 export function App() {
   const [boot, setBoot] = useState<BootstrapData | null>(null);
@@ -92,12 +100,22 @@ export function App() {
   const lastPingRef = useRef<number | null>(null);
 
   const [nativeScan, setNativeScan] = useState<NativeScanResult | null>(null);
+  const [operatorRadar, setOperatorRadar] = useState<OperatorRadarData | null>(null);
   const [caTest, setCaTest] = useState<{ summary: string; combo: string; n4: number; n5: number } | null>(null);
   const [towerRows, setTowerRows] = useState<TowerRow[]>([]);
   const [towerSummary, setTowerSummary] = useState('');
   const [speed, setSpeed] = useState<SpeedData | null>(null);
   const [pingMatrix, setPingMatrix] = useState<PingMatrixRow[]>([]);
   const [benchmarkRows, setBenchmarkRows] = useState<BenchmarkRow[]>([]);
+  const [antennaBench, setAntennaBench] = useState<AntennaBenchRow[]>([]);
+  const [natCgnat, setNatCgnat] = useState<NatCgnatResult | null>(null);
+  const [fullconeEnabled, setFullconeEnabled] = useState<boolean | null>(null);
+  const [dnsBench, setDnsBench] = useState<DnsBenchRow[]>([]);
+  const [ipv4Ipv6, setIpv4Ipv6] = useState<Ipv4Ipv6Result | null>(null);
+  const [mtuProbe, setMtuProbe] = useState<MtuProbeResult | null>(null);
+  const [wifiHealth, setWifiHealth] = useState<Wifi5GhzHealth | null>(null);
+  const [proSshEnabled, setProSshEnabled] = useState(false);
+  const [sshHealth, setSshHealth] = useState<SshHealthResult | null>(null);
   const [alignment, setAlignment] = useState<AlignmentData>({ active: false });
   const [simStatus, setSimStatus] = useState<SimStatusData | null>(null);
   const [smsMessages, setSmsMessages] = useState<SmsMessage[]>([]);
@@ -153,7 +171,7 @@ export function App() {
       } else if (key === 'l') {
         e.preventDefault();
         setLogOpen((v) => !v);
-      } else if (key >= '1' && key <= '6') {
+      } else if (key >= '1' && key <= '7') {
         const idx = Number(key) - 1;
         if (TAB_ORDER[idx]) {
           e.preventDefault();
@@ -180,7 +198,7 @@ export function App() {
         case 'connection': {
           const st = payload as ConnectionState;
           setConnection(st);
-          if (st.ip) setIp(st.ip);
+          if (st.connected && st.ip) setIp(st.ip);
           break;
         }
         case 'signal': {
@@ -214,6 +232,34 @@ export function App() {
         }
         case 'native_scan':
           setNativeScan(payload as NativeScanResult);
+          break;
+        case 'operator_radar':
+          setOperatorRadar(payload as OperatorRadarData);
+          break;
+        case 'antenna_bench': {
+          const ab = payload as { rows: AntennaBenchRow[] };
+          setAntennaBench(ab.rows || []);
+          break;
+        }
+        case 'nat_cgnat':
+          setNatCgnat(payload as NatCgnatResult);
+          break;
+        case 'dns_bench': {
+          const db = payload as { rows: DnsBenchRow[] };
+          setDnsBench(db.rows || []);
+          break;
+        }
+        case 'ipv4_ipv6':
+          setIpv4Ipv6(payload as Ipv4Ipv6Result);
+          break;
+        case 'mtu_probe':
+          setMtuProbe(payload as MtuProbeResult);
+          break;
+        case 'wifi_5ghz':
+          setWifiHealth(payload as Wifi5GhzHealth);
+          break;
+        case 'ssh_health':
+          setSshHealth(payload as SshHealthResult);
           break;
         case 'ca_test':
           setCaTest(payload as { summary: string; combo: string; n4: number; n5: number });
@@ -303,6 +349,7 @@ export function App() {
       setWatchdogs(d.watchdogs);
       setLogs(d.logs || []);
       setTelemetryEnabled(Boolean(d.settings?.telemetry_enabled));
+      setProSshEnabled(Boolean(d.settings?.pro_ssh_enabled));
     });
     return () => {
       active = false;
@@ -386,20 +433,17 @@ export function App() {
     );
   }
 
-  const auraClass = !connection.connected
-    ? 'aura-disconnected'
+  const topBarClass = !connection.connected
+    ? 'bg-rose-500/40'
     : signal?.is_endc || signal?.nr_active
-      ? 'aura-endc'
-      : 'aura-lte';
+      ? 'bg-emerald-500'
+      : 'bg-sky-500';
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="relative h-full w-full flex flex-col bg-[#060A12] overflow-hidden">
-        {/* Dynamic ambient glow reacting smoothly to live link state */}
-        <div
-          className={`pointer-events-none fixed inset-x-0 top-0 h-56 transition-all duration-700 ${auraClass}`}
-          aria-hidden="true"
-        />
+      <div className="relative h-full w-full flex flex-col bg-[#090C11] overflow-hidden">
+        {/* Crisp 2px semantic link-state bar (no radial glow blobs) */}
+        <div className={`h-[2px] w-full shrink-0 transition-colors duration-300 ${topBarClass}`} aria-hidden="true" />
 
         <main className="relative z-10 flex-1 min-h-0 flex flex-col gap-2.5 p-3 max-w-[1600px] w-full mx-auto">
           <HeaderBar
@@ -474,12 +518,22 @@ export function App() {
             task={task}
             watchdogs={watchdogs}
             nativeScan={nativeScan}
+            operatorRadar={operatorRadar}
             caTest={caTest}
             towerRows={towerRows}
             towerSummary={towerSummary}
             speed={speed}
             pingMatrix={pingMatrix}
             benchmarkRows={benchmarkRows}
+            antennaBench={antennaBench}
+            natCgnat={natCgnat}
+            fullconeEnabled={fullconeEnabled}
+            dnsBench={dnsBench}
+            ipv4Ipv6={ipv4Ipv6}
+            mtuProbe={mtuProbe}
+            wifiHealth={wifiHealth}
+            proSshEnabled={proSshEnabled}
+            sshHealth={sshHealth}
             alignment={alignment}
             simStatus={simStatus}
             smsMessages={smsMessages}
@@ -488,7 +542,7 @@ export function App() {
             telemetryEnabled={telemetryEnabled}
             actions={{
               applyCustomBands: (b4, b5, m) => void callApi((api) => api.apply_custom_bands(b4, b5, m)),
-              applyBandPreset: (mask, m) => void callApi((api) => api.apply_band_preset(mask, m)),
+              applyBandPreset: (mask, m, nr, lbl) => void callApi((api) => api.apply_band_preset(mask, m, nr, lbl)),
               saveCustomPreset: async (name, b4, b5, m) => {
                 const res = await callApi((api) => api.save_custom_preset(name, b4, b5, m));
                 if (res?.ok && res.data) {
@@ -501,6 +555,7 @@ export function App() {
                 if (res?.ok && res.data) setCustomPresets(res.data.custom_presets);
               },
               runNativeBandScan: (tgt) => void callApi((api) => api.run_native_band_scan(tgt)),
+              runSmartBandOptimizer: (prof) => void callApi((api) => api.run_smart_band_optimizer(prof)),
               runCaTest: () => void callApi((api) => api.run_ca_test()),
               reattachWan: () => void callApi((api) => api.reattach_wan()),
               scanTowers: () => void callApi((api) => api.scan_towers()),
@@ -510,7 +565,7 @@ export function App() {
               runBufferbloat: (srv) => void callApi((api) => api.run_bufferbloat(srv)),
               runPingMatrix: () => void callApi((api) => api.run_ping_matrix()),
               runPingBenchmark: (srv) => void callApi((api) => api.run_ping_benchmark(srv)),
-              runSpeedBenchmark: () => void callApi((api) => api.run_speed_benchmark()),
+              runSpeedBenchmark: (prof, srv) => void callApi((api) => api.run_speed_benchmark(prof, srv)),
               startGatewayHunter: (ms, srv) => void callApi((api) => api.start_gateway_hunter(ms, srv)),
               setWatchdog: async (name, enabled, value) => {
                 const res = await callApi((api) => api.set_watchdog(name, enabled, value));
@@ -526,14 +581,25 @@ export function App() {
                 }
               },
               setAntennaMode: (m) => void callApi((api) => api.set_antenna_mode(m)),
+              runAntennaBenchmark: (prof) => void callApi((api) => api.run_antenna_benchmark(prof)),
               toggleAlignment: async (en, snd) => {
                 const res = await callApi((api) => api.toggle_alignment_mode(en, snd));
                 if (res?.ok && res.data) {
                   setAlignment((prev) => ({ ...prev, active: res.data!.active }));
                 }
               },
+              detectNatCgnat: () => void callApi((api) => api.detect_nat_cgnat()),
+              setFullconeNat: async (en) => {
+                const res = await callApi((api) => api.set_fullcone_nat(en));
+                if (res?.ok && res.data) setFullconeEnabled(res.data.enabled);
+              },
               applyGamingNat: (pIp, en) => void callApi((api) => api.apply_gaming_nat(pIp, en)),
               applyWindowsDns: (d1, d2) => void callApi((api) => api.apply_windows_dns(d1, d2)),
+              runDnsBenchmark: () => void callApi((api) => api.run_dns_benchmark()),
+              runIpv4VsIpv6: () => void callApi((api) => api.run_ipv4_vs_ipv6()),
+              runMtuProbe: (host) => void callApi((api) => api.run_mtu_probe(host)),
+              getWifi5ghzHealth: () => void callApi((api) => api.get_wifi_5ghz_health()),
+              setWifi5ghzSettings: (ofdma, bw, ch) => void callApi((api) => api.set_wifi_5ghz_settings(ofdma, bw, ch)),
               refreshSimStatus: () => void callApi((api) => api.refresh_sim_status()),
               enterPin: (pin) => void callApi((api) => api.enter_pin(pin)),
               enterPuk: (puk, np) => void callApi((api) => api.enter_puk(puk, np)),
@@ -558,6 +624,11 @@ export function App() {
                 }
               },
               openRepo: () => void callApi((api) => api.open_external_url(boot.repo_url)),
+              setProSshEnabled: async (en) => {
+                const res = await callApi((api) => api.set_pro_ssh_enabled(en));
+                if (res?.ok) setProSshEnabled(en);
+              },
+              runSshHardwareHealth: (h, u, p, port) => void callApi((api) => api.run_ssh_hardware_health(h, u, p, port)),
             }}
             t={t}
           />

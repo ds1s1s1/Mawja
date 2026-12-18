@@ -26,6 +26,7 @@ export interface BandPreset {
   bands: string;
   mask: string;
   desc: string;
+  nr_bands?: number[];
 }
 
 export interface CustomPreset {
@@ -79,10 +80,106 @@ export interface PingMatrixRow {
 export interface BenchmarkRow {
   bands: string;
   mask: string;
+  nr_bands?: number[];
   ping_ms: number | null;
   jitter_ms: number | null;
   mbps: number | null;
+  ul_mbps?: number | null;
+  provider?: string;
   score: number;
+}
+
+export interface OperatorRadarData {
+  target: string;
+  current_isp: NativeScanBand[];
+  other_carriers: NativeScanBand[];
+}
+
+export interface AntennaBenchRow {
+  mode: string;
+  dl_mbps: number;
+  ul_mbps: number;
+  ping_ms: number;
+  rsrp_5g: string;
+  sinr_5g: string;
+  score: number;
+}
+
+export interface NatCgnatResult {
+  ok: boolean;
+  nat_type: string;
+  cgnat_detected: boolean;
+  public_ip_masked: string;
+  ports: number[];
+  note?: string;
+}
+
+export interface DnsBenchRow {
+  name: string;
+  ip: string;
+  avg_ms: number | null;
+  min_ms: number | null;
+  fail_pct: number;
+  is_router: boolean;
+  recommended: boolean;
+}
+
+export interface Ipv4Ipv6Result {
+  ipv6_available: boolean;
+  colo: string;
+  ipv4_ping_ms: number | null;
+  ipv6_ping_ms: number | null;
+  ipv4_mbps: number | null;
+  ipv6_mbps: number | null;
+  speedup_ratio: number | null;
+}
+
+export interface MtuProbeResult {
+  host: string;
+  mtu: number | null;
+  tested: Array<{ mtu: number; payload: number; ok: boolean }>;
+}
+
+export interface Wifi5GhzClient {
+  hostname: string;
+  mac_masked: string;
+  rssi_dbm: number | null;
+  dl_phy_mbps: number | null;
+  ul_phy_mbps: number | null;
+  weak_signal: boolean;
+}
+
+export interface Wifi5GhzHealth {
+  supported: boolean;
+  channel: string;
+  auto_channel: boolean;
+  bandwidth: string;
+  tx_power: string;
+  mu_mimo: boolean;
+  ofdma: boolean;
+  twt: boolean;
+  bss_color: boolean;
+  txbf: boolean;
+  clients: Wifi5GhzClient[];
+  weak_count: number;
+}
+
+export interface SshHealthResult {
+  error?: string;
+  thermals?: Record<string, number>;
+  soc_c?: number | null;
+  modem_5g_c?: number | null;
+  modem_4g_c?: number | null;
+  pmic_c?: number | null;
+  max_c?: number | null;
+  cpu_pct?: number | null;
+  softirq_pct?: number | null;
+  softnet_drops?: number;
+  hwnat_sessions?: number | null;
+  qdisc?: string;
+  ccmni_mtu?: number | null;
+  verdict?: 'router_healthy' | 'thermal_throttle' | 'cpu_saturated';
+  verdict_text?: string;
 }
 
 export interface Capabilities {
@@ -98,6 +195,19 @@ export interface Capabilities {
   antenna_modes: string[];
   sms_send: boolean;
   neighbors: boolean;
+  fullcone_nat?: boolean;
+  wifi_5ghz?: boolean;
+  iqos_check?: boolean;
+  ssh_pro_health?: boolean;
+  band_guard?: boolean;
+}
+
+export interface DeviceInfo {
+  model_name?: string;
+  hardware_version?: string;
+  software_version?: string;
+  lte_software_version?: string;
+  product_id?: string;
 }
 
 export interface ConnectionState {
@@ -106,6 +216,7 @@ export interface ConnectionState {
   engine: 'tplink' | 'huawei' | 'zte' | null;
   model: string | null;
   ip: string;
+  device_info?: DeviceInfo;
   capabilities: Capabilities;
 }
 
@@ -200,6 +311,7 @@ export interface TaskStatus {
 
 export interface WatchdogsState {
   auto_reattach: boolean;
+  safe_lock?: boolean;
   ca_keepalive: boolean;
   band_guard: boolean;
   ping_guard: boolean;
@@ -256,11 +368,15 @@ export interface TowerRow {
 
 export interface SpeedData {
   mbps: number;
+  ul_mbps?: number;
   progress: number;
   idle_ping?: number;
   jitter?: number;
   loaded_ping?: number;
+  loaded_ul_ping?: number;
   delta_ms?: number;
+  loss_pct?: number;
+  provider?: string;
   grade?: string;
   grade_letter?: 'A+' | 'A' | 'B' | 'C' | 'D' | string;
   grade_level?: 'low' | 'medium' | 'high';
@@ -321,7 +437,7 @@ export interface BootstrapData {
   is_admin: boolean;
   profiles: Record<string, ProfileEntry>;
   active_profile: string;
-  settings: { language: LangCode; telemetry_enabled: boolean; [k: string]: unknown };
+  settings: { language: LangCode; telemetry_enabled: boolean; pro_ssh_enabled?: boolean; [k: string]: unknown };
   telemetry_endpoint_configured: boolean;
   local_ip: string;
   connection: ConnectionState;
@@ -331,4 +447,4 @@ export interface BootstrapData {
   logs: LogEntry[];
 }
 
-export type TabKey = 'bands' | 'sector' | 'speed' | 'guards' | 'gaming' | 'help';
+export type TabKey = 'bands' | 'sector' | 'speed' | 'netlab' | 'guards' | 'gaming' | 'help';

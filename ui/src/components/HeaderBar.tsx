@@ -144,9 +144,21 @@ export function HeaderBar({
                 {lang === 'ar' ? 'موجة' : 'Mawja'}
               </span>
               {lang === 'ar' && <span className="rf-num text-[11px] text-slate-400">Mawja</span>}
-              <span className="rf-num text-[10px] font-medium text-slate-300 bg-[#080D18] border border-[#1B2840] px-1.5 py-0.5 rounded">
+              <span className="rf-num text-[10px] font-medium text-slate-300 bg-[#080D18] border border-white/10 px-1.5 py-0.5 rounded">
                 v{version}
               </span>
+              {isConnected && (connection.device_info?.model_name || connection.device_info?.software_version) && (
+                <span
+                  className="hidden md:inline-flex rf-num text-[10px] font-medium text-cyan-200 bg-cyan-500/10 border border-cyan-500/25 px-1.5 py-0.5 rounded max-w-[230px] truncate"
+                  title={`${connection.device_info.model_name || ''} ${connection.device_info.hardware_version || ''} ${connection.device_info.software_version || ''}`}
+                >
+                  <bdi dir="ltr">
+                    {[connection.device_info.model_name, connection.device_info.software_version?.split(' ')[0]]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </bdi>
+                </span>
+              )}
               {demoMode && (
                 <span className="text-[10px] font-medium text-amber-300 bg-amber-500/10 border border-amber-500/30 px-1.5 py-0.5 rounded">
                   {t('Demo preview')}
@@ -162,7 +174,10 @@ export function HeaderBar({
             <select
               id="profile-select"
               value={activeProfile}
-              onChange={(e) => onSelectProfile(e.target.value)}
+              onChange={(e) => {
+                setProfileEditMode(null);
+                onSelectProfile(e.target.value);
+              }}
               className="h-7 rounded-lg bg-[#080D18] border border-[#1B2840] hover:border-slate-600 px-2.5 text-xs text-slate-100 focus:outline-none focus:border-cyan-500/70 transition-colors cursor-pointer min-w-[138px]"
             >
               {profileNames.map((name) => (
@@ -315,7 +330,7 @@ export function HeaderBar({
           <label htmlFor="pwd-input" className="text-xs text-slate-400 whitespace-nowrap">
             {t('Password:')}
           </label>
-          <div className="relative flex items-center">
+          <div className="relative flex items-center" dir="ltr">
             <input
               id="pwd-input"
               type={showPwd ? 'text' : 'password'}

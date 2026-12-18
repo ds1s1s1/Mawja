@@ -35,6 +35,7 @@ COLOR_TEXT_MUTED = '#94A3B8'
 #   nr_auto     NR band mask for "all 5G bands"
 ROUTER_MODELS = {
     'TP-Link Archer NX600 (5G)': {'type': 'tplink', 'default_ip': '192.168.1.1', 'auto_hex': 'AUTO', 'net_band': '0', 'nr_auto': 'AUTO'},
+    'TP-Link Archer NX200 v2.0 (5G)': {'type': 'tplink', 'default_ip': '192.168.1.1', 'auto_hex': 'AUTO', 'net_band': '0', 'nr_auto': 'AUTO'},
     'TP-Link Archer NX200 / NX210 (5G)': {'type': 'tplink', 'default_ip': '192.168.1.1', 'auto_hex': 'AUTO', 'net_band': '0', 'nr_auto': 'AUTO'},
     'TP-Link Archer NX510v / Deco X50-5G': {'type': 'tplink', 'default_ip': '192.168.1.1', 'auto_hex': 'AUTO', 'net_band': '0', 'nr_auto': 'AUTO'},
     'TP-Link Archer MR600 / MR400 (4G+)': {'type': 'tplink', 'default_ip': '192.168.1.1', 'auto_hex': 'AUTO', 'net_band': '0', 'nr_auto': 'AUTO'},
@@ -58,6 +59,10 @@ ROUTER_MODELS = {
 # (bands, LTE band mask, description). These combinations were picked for the
 # bands Saudi carriers use.
 BAND_PRESETS = [
+    ('B3 + n77 + n78', '4', tr_noop('Fastest 5G download on STC (349-378 Mbps verified)')),
+    ('B1 + B3 + B40 + n77 + n78', '8000000005', tr_noop('High-balance 5G CA with low bufferbloat')),
+    ('B28 + B3 + n40 + n77 + n78', '8000004', tr_noop('5G CA preserving high upload with B28 anchor')),
+    ('B20 + B38 + B41 + n77 + n41', '12000080000', tr_noop('Mobily 5G high-capacity CA')),
     ('B1 + B3', '5', tr_noop('Balanced 2-band CA for gaming')),
     ('B1 + B3 + B28', '8000005', tr_noop('3-band CA, all-round')),
     ('B1 + B3 + B40', '8000000005', tr_noop('3-band CA for high speeds')),
@@ -69,6 +74,14 @@ BAND_PRESETS = [
     ('B28 only', '8000000', tr_noop('700 MHz for long range')),
     ('Auto', 'AUTO', tr_noop('All bands and CA, automatic')),
 ]
+
+# Explicit 5G NR band lists paired with 4G+5G presets (never wipes NR bands when mode='00')
+BAND_PRESET_NR_BANDS = {
+    'B3 + n77 + n78': [77, 78],
+    'B1 + B3 + B40 + n77 + n78': [77, 78],
+    'B28 + B3 + n40 + n77 + n78': [40, 77, 78],
+    'B20 + B38 + B41 + n77 + n41': [41, 77],
+}
 
 INDIVIDUAL_4G_BANDS = {
     'B1 (2100)': 1, 'B3 (1800)': 3, 'B5 (850)': 5, 'B7 (2600)': 7, 'B8 (900)': 8,
@@ -114,8 +127,9 @@ ANTENNA_MODES = [
 
 # (primary DNS, secondary DNS, description). None switches back to DHCP.
 DNS_PRESETS = [
+    (None, None, tr_noop("Back to the router's default")),
+    ('208.67.222.222', '208.67.220.220', tr_noop('OpenDNS, fast regional resolution')),
+    ('9.9.9.9', '149.112.112.112', tr_noop('Quad9, blocks malicious sites')),
     ('1.1.1.1', '1.0.0.1', tr_noop('Cloudflare, fast for gaming')),
     ('8.8.8.8', '8.8.4.4', tr_noop('Google, stable worldwide')),
-    ('9.9.9.9', '149.112.112.112', tr_noop('Quad9, blocks malicious sites')),
-    (None, None, tr_noop("Back to the router's default")),
 ]

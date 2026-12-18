@@ -137,6 +137,10 @@ const AR_SAMPLE: Record<string, string> = {
   'Google, stable worldwide': 'مستقر عالمياً',
   'Quad9, blocks malicious sites': 'حماية من المواقع الضارة',
   "Back to the router's default": 'الافتراضي من الراوتر',
+  'Fastest 5G download on STC (349-378 Mbps verified)': 'أسرع تحميل 5G على STC (سرعة موثقة 349-378 Mbps)',
+  'High-balance 5G CA with low bufferbloat': 'توازن عالٍ لدمج 5G مع ثبات ممتاز للبينق',
+  '5G CA preserving high upload with B28 anchor': 'دمج 5G يحافظ على رفع عالٍ مع ارتكاز B28',
+  'OpenDNS, fast fallback in KSA': 'OpenDNS، بديل سريع في السعودية',
   'Profile saved: {name}': 'تم حفظ البروفايل: {name}',
 };
 
@@ -226,6 +230,8 @@ export function installDevMockBridge(): PyWebViewApi {
   let telemetryEnabled = false;
   let alignTimer: number | null = null;
   let activeEngine: 'tplink' | 'huawei' | 'zte' = 'tplink';
+  let isConnected = true;
+  let currentIp = '192.168.1.1';
 
   const logPush = (text: string) => {
     logSeq += 1;
@@ -247,6 +253,11 @@ export function installDevMockBridge(): PyWebViewApi {
           antenna_modes: ['internal', 'external'],
           sms_send: true,
           neighbors: false,
+          fullcone_nat: true,
+          wifi_5ghz: true,
+          iqos_check: true,
+          ssh_pro_health: true,
+          band_guard: true,
         }
       : eng === 'huawei'
         ? {
@@ -291,6 +302,63 @@ export function installDevMockBridge(): PyWebViewApi {
       summary: 'Native 5G band scan found 4 band(s): N77, N40, N78, N41',
       error: null,
     });
+    emit('operator_radar', {
+      target: '4g+5g',
+      current_isp: [
+        { band: 'B3', rat: '4G', operator: 'STC', plmn: '42001', current_isp: true },
+        { band: 'B1', rat: '4G', operator: 'STC', plmn: '42001', current_isp: true },
+        { band: 'N77', rat: '5G', operator: 'STC', plmn: '42001', current_isp: true },
+        { band: 'N78', rat: '5G', operator: 'STC', plmn: '42001', current_isp: true },
+      ],
+      other_carriers: [
+        { band: 'B38', rat: '4G', operator: 'Mobily', plmn: '42003', current_isp: false },
+        { band: 'N78', rat: '5G', operator: 'Mobily', plmn: '42003', current_isp: false },
+        { band: 'N41', rat: '5G', operator: 'Zain', plmn: '42004', current_isp: false },
+      ],
+    });
+    emit('dns_bench', {
+      rows: [
+        { name: 'Router DNS', ip: '192.168.1.1', avg_ms: 34.7, min_ms: 31.2, fail_pct: 0, is_router: true, recommended: true },
+        { name: 'OpenDNS', ip: '208.67.222.222', avg_ms: 61.4, min_ms: 58.0, fail_pct: 0, is_router: false, recommended: false },
+        { name: 'Quad9', ip: '9.9.9.9', avg_ms: 74.2, min_ms: 70.1, fail_pct: 0, is_router: false, recommended: false },
+        { name: 'Google', ip: '8.8.8.8', avg_ms: 84.2, min_ms: 81.0, fail_pct: 0, is_router: false, recommended: false },
+        { name: 'Cloudflare', ip: '1.1.1.1', avg_ms: 87.1, min_ms: 83.4, fail_pct: 0, is_router: false, recommended: false },
+      ],
+    });
+    emit('ipv4_ipv6', {
+      ipv6_available: true,
+      colo: 'RUH',
+      ipv4_ping_ms: 48.2,
+      ipv6_ping_ms: 41.5,
+      ipv4_mbps: 104.2,
+      ipv6_mbps: 198.4,
+      speedup_ratio: 1.9,
+    });
+    emit('mtu_probe', { host: '1.1.1.1', mtu: 1280, tested: [] });
+    emit('wifi_5ghz', {
+      supported: true,
+      channel: '44',
+      auto_channel: false,
+      bandwidth: '80MHz',
+      tx_power: '100%',
+      mu_mimo: true,
+      ofdma: false,
+      twt: false,
+      bss_color: true,
+      txbf: true,
+      weak_count: 1,
+      clients: [
+        { hostname: 'Meta Quest 3S', mac_masked: 'A4:C1:**:**:9E:12', rssi_dbm: -77, dl_phy_mbps: 144, ul_phy_mbps: 1, weak_signal: true },
+        { hostname: 'Gaming-PC', mac_masked: 'D8:3A:**:**:4F:09', rssi_dbm: -52, dl_phy_mbps: 1201, ul_phy_mbps: 960, weak_signal: false },
+      ],
+    });
+    emit('nat_cgnat', {
+      ok: true,
+      nat_type: 'Symmetric (ISP CGNAT Detected)',
+      cgnat_detected: true,
+      public_ip_masked: '2.90.x.x',
+      ports: [41822, 52910],
+    });
     emit('tower_scan', {
       rows: [
         { band: 'B3 (1800 MHz)', b_num: '3', score: -64.2, rsrp: '-86dBm', rsrq: '-8dB', sinr: '18dB', pci: '142', earfcn: '1650', ping_ms: 19, distance: 'Tower fairly close', congestion: 'Not congested, very fast', level: 'low' },
@@ -302,12 +370,15 @@ export function installDevMockBridge(): PyWebViewApi {
       done: true,
     });
     emit('speed', {
-      mbps: 486.4,
+      mbps: 349.1,
+      ul_mbps: 49.2,
       progress: 1,
       idle_ping: 19.2,
       jitter: 1.8,
       loaded_ping: 28.6,
       delta_ms: 9.4,
+      loss_pct: 0,
+      provider: 'Cloudflare',
       grade: 'excellent, stays stable under load',
       grade_letter: 'A',
       grade_level: 'low',
@@ -326,10 +397,9 @@ export function installDevMockBridge(): PyWebViewApi {
     emit('benchmark', {
       kind: 'ping',
       rows: [
-        { bands: 'B1 + B3', mask: '5', ping_ms: 18.4, jitter_ms: 1.4, mbps: 412.0, score: 20.5 },
-        { bands: 'B1 + B3 + B40', mask: '8000000005', ping_ms: 22.1, jitter_ms: 2.2, mbps: 486.4, score: 25.4 },
-        { bands: 'B3 only', mask: '4', ping_ms: 19.8, jitter_ms: 1.9, mbps: 295.0, score: 22.6 },
-        { bands: 'B28 only', mask: '8000000', ping_ms: 46.5, jitter_ms: 8.1, mbps: 64.2, score: 58.6 },
+        { bands: 'B3 + n77 + n78', mask: '4', nr_bands: [77, 78], ping_ms: 18.4, jitter_ms: 1.4, mbps: 349.1, ul_mbps: 49.2, score: 89.4 },
+        { bands: 'B1 + B3 + B40 + n77 + n78', mask: '8000000005', nr_bands: [77, 78], ping_ms: 21.1, jitter_ms: 1.9, mbps: 338.0, ul_mbps: 44.5, score: 84.1 },
+        { bands: 'B28 + B3 + n40 + n77 + n78', mask: '8000004', nr_bands: [40, 77, 78], ping_ms: 24.5, jitter_ms: 2.2, mbps: 295.0, ul_mbps: 52.8, score: 81.2 },
       ],
       done: true,
     });
@@ -360,7 +430,7 @@ export function installDevMockBridge(): PyWebViewApi {
     async get_bootstrap() {
       const boot: BootstrapData = {
         app_name: 'Mawja',
-        version: '6.1.0',
+        version: '6.2.0',
         repo_url: 'https://github.com/ds1s1s1/ds1-router-lock',
         issues_url: 'https://github.com/ds1s1s1/ds1-router-lock/issues/new',
         language: lang,
@@ -369,14 +439,15 @@ export function installDevMockBridge(): PyWebViewApi {
         translations: { en: {}, ar: AR_SAMPLE, es: {} },
         models: {
           'TP-Link Archer NX600 (5G)': { type: 'tplink', default_ip: '192.168.1.1', auto_hex: 'AUTO', net_band: '0', nr_auto: 'AUTO' },
+          'TP-Link Archer NX200 v2.0 (5G)': { type: 'tplink', default_ip: '192.168.1.1', auto_hex: 'AUTO', net_band: '0', nr_auto: 'AUTO' },
           'Brovi H155-383 (5G)': { type: 'brovi_new', default_ip: '192.168.8.1', auto_hex: '7a0080800d5', net_band: '3fffffff', nr_auto: '7fffffffffffffff' },
           'ZTE MC888 / MC888 Pro (5G)': { type: 'zte', default_ip: '192.168.0.1', auto_hex: '0xA3E2AB0908DF', net_band: '0', nr_auto: '0' },
         },
         presets: [
+          { bands: 'B3 + n77 + n78', mask: '4', nr_bands: [77, 78], desc: 'Fastest 5G download on STC (349-378 Mbps verified)' },
+          { bands: 'B1 + B3 + B40 + n77 + n78', mask: '8000000005', nr_bands: [77, 78], desc: 'High-balance 5G CA with low bufferbloat' },
+          { bands: 'B28 + B3 + n40 + n77 + n78', mask: '8000004', nr_bands: [40, 77, 78], desc: '5G CA preserving high upload with B28 anchor' },
           { bands: 'B1 + B3', mask: '5', desc: 'Balanced 2-band CA for gaming' },
-          { bands: 'B1 + B3 + B28', mask: '8000005', desc: '3-band CA, all-round' },
-          { bands: 'B1 + B3 + B40', mask: '8000000005', desc: '3-band CA for high speeds' },
-          { bands: 'B1 + B3 + B40 + B28', mask: '8008000005', desc: '4-band CA, maximum speed' },
           { bands: 'Auto', mask: 'AUTO', desc: 'All bands and CA, automatic' },
         ],
         custom_presets: customPresets,
@@ -414,10 +485,11 @@ export function installDevMockBridge(): PyWebViewApi {
           { name: 'MIX', key: 'mix', desc: 'Internal + external' },
         ],
         dns_presets: [
+          { dns1: null, dns2: null, desc: "Back to the router's default" },
           { dns1: '1.1.1.1', dns2: '1.0.0.1', desc: 'Cloudflare, fast for gaming' },
           { dns1: '8.8.8.8', dns2: '8.8.4.4', desc: 'Google, stable worldwide' },
+          { dns1: '208.67.222.222', dns2: '208.67.220.220', desc: 'OpenDNS, fast fallback in KSA' },
           { dns1: '9.9.9.9', dns2: '149.112.112.112', desc: 'Quad9, blocks malicious sites' },
-          { dns1: null, dns2: null, desc: "Back to the router's default" },
         ],
         ping_servers: [
           { label: 'Cloudflare Middle East (1.1.1.1)', ip: '1.1.1.1' },
@@ -437,6 +509,7 @@ export function installDevMockBridge(): PyWebViewApi {
           engine: activeEngine,
           model: 'TP-Link Archer NX600 (5G)',
           ip: '192.168.1.1',
+          device_info: { model_name: 'Archer NX200 v2.0', hardware_version: 'v2.0', software_version: '1.3.0 3.0.0 v60e0.0' },
           capabilities: capsFor(activeEngine),
         },
         signal: makeSignal(24),
@@ -444,6 +517,7 @@ export function installDevMockBridge(): PyWebViewApi {
         watchdogs: {
           auto_reattach: true,
           ca_keepalive: true,
+          safe_lock: true,
           band_guard: true,
           ping_guard: false,
           guard_5g: true,
@@ -454,13 +528,14 @@ export function installDevMockBridge(): PyWebViewApi {
           alignment_sound: true,
         },
         logs: [
-          { id: 1, ts: '07:19:01', text: 'Ready (6.1.0). Connected to TP-Link Archer NX600 (5G) [DEV MOCK].' },
+          { id: 1, ts: '07:19:01', text: 'Ready (6.2.0). Connected to TP-Link Archer NX600 (5G) [DEV MOCK].' },
           { id: 2, ts: '07:19:02', text: '[TP-Link] Authenticated via TPLinkEXClient (user=user, session reused).' },
           { id: 3, ts: '07:19:03', text: 'EN-DC active: LTE B3(20MHz)+B1(15MHz) + NR n77(100MHz)+n40(80MHz).' },
         ],
       };
       window.setTimeout(seedInitial, 40);
       window.setInterval(() => {
+        if (!isConnected) return;
         tick += 1;
         emit('signal', makeSignal(24 + tick));
       }, 3000);
@@ -511,7 +586,7 @@ export function installDevMockBridge(): PyWebViewApi {
       return { ok: true, data: { sent: false, reason: 'endpoint_not_configured', fingerprint: 'a4c91f02e81b7304' }, error: null };
     },
     async copy_diagnostic_report() {
-      return { ok: true, data: { report: '=== Mawja 6.1.0 diagnostic report ===\nCell: (hidden)\nModel: NX600\n', copied: true }, error: null };
+      return { ok: true, data: { report: '=== Mawja 6.2.0 diagnostic report ===\nCell: (hidden)\nModel: NX600\n', copied: true }, error: null };
     },
     async open_external_url() {
       return { ok: true, data: { opened: true }, error: null };
@@ -520,14 +595,20 @@ export function installDevMockBridge(): PyWebViewApi {
       return { ok: true, data: { cleared: true }, error: null };
     },
     async connect(model, ip) {
+      isConnected = true;
+      currentIp = ip || currentIp;
       activeEngine = model.includes('Brovi') ? 'huawei' : model.includes('ZTE') ? 'zte' : 'tplink';
-      emit('connection', { connected: true, status: 'connected', engine: activeEngine, model, ip, capabilities: capsFor(activeEngine) });
+      const device_info = activeEngine === 'tplink'
+        ? { model_name: 'Archer NX200 v2.0', hardware_version: 'v2.0', software_version: '1.3.0 3.0.0 v60e0.0' }
+        : undefined;
+      emit('connection', { connected: true, status: 'connected', engine: activeEngine, model, ip: currentIp, device_info, capabilities: capsFor(activeEngine) });
       emit('signal', makeSignal(25));
-      logPush(`Connected to ${model} (${ip}) [DEV MOCK].`);
+      logPush(`Connected to ${model} (${currentIp}) [DEV MOCK].`);
       return { ok: true, data: { connecting: true }, error: null };
     },
     async disconnect() {
-      emit('connection', { connected: false, status: 'disconnected', engine: null, model: null, ip: '192.168.1.1', capabilities: capsFor('tplink') });
+      isConnected = false;
+      emit('connection', { connected: false, status: 'disconnected', engine: null, model: null, ip: currentIp, capabilities: capsFor('tplink') });
       emit('signal', null);
       return { ok: true, data: { connected: false }, error: null };
     },
@@ -582,6 +663,10 @@ export function installDevMockBridge(): PyWebViewApi {
       }, 650);
       return { ok: true, data: { started: true }, error: null };
     },
+    async run_smart_band_optimizer() {
+      seedInitial();
+      return { ok: true, data: { started: true }, error: null };
+    },
     async run_ca_test() {
       emit('ca_test', { summary: '4G dual CA: available ✓  |  4G+5G: available ✓', combo: 'B3+B1 + n77+n40', n4: 2, n5: 2 });
       return { ok: true, data: { started: true }, error: null };
@@ -603,13 +688,13 @@ export function installDevMockBridge(): PyWebViewApi {
       const iv = window.setInterval(() => {
         step += 1;
         const p = Math.min(1, step / 6);
-        emit('speed', { mbps: Math.round((210 + p * 318) * 10) / 10, progress: p, idle_ping: 18.4, jitter: 1.4, done: p >= 1 });
+        emit('speed', { mbps: Math.round((210 + p * 140) * 10) / 10, ul_mbps: 49.2, progress: p, idle_ping: 18.4, jitter: 1.4, provider: 'Cloudflare', done: p >= 1 });
         if (p >= 1) window.clearInterval(iv);
       }, 150);
       return { ok: true, data: { started: true }, error: null };
     },
     async run_bufferbloat() {
-      emit('speed', { mbps: 492.6, progress: 1, idle_ping: 18.2, jitter: 1.5, loaded_ping: 22.4, delta_ms: 4.2, grade: 'excellent, stays stable under load', grade_letter: 'A+', grade_level: 'low', done: true });
+      emit('speed', { mbps: 349.1, ul_mbps: 49.2, progress: 1, idle_ping: 18.2, jitter: 1.5, loaded_ping: 22.4, delta_ms: 4.2, loss_pct: 0, provider: 'Cloudflare', grade: 'excellent, stays stable under load', grade_letter: 'A+', grade_level: 'low', done: true });
       return { ok: true, data: { started: true }, error: null };
     },
     async run_ping_matrix() {
@@ -622,6 +707,75 @@ export function installDevMockBridge(): PyWebViewApi {
     },
     async run_speed_benchmark() {
       seedInitial();
+      return { ok: true, data: { started: true }, error: null };
+    },
+    async run_antenna_benchmark() {
+      emit('antenna_bench', {
+        rows: [
+          { mode: 'external', dl_mbps: 349.1, ul_mbps: 49.2, ping_ms: 19.2, rsrp_5g: '-79dBm', sinr_5g: '20.3dB', score: 89.4 },
+          { mode: 'internal', dl_mbps: 347.5, ul_mbps: 17.7, ping_ms: 21.8, rsrp_5g: '-85dBm', sinr_5g: '15.1dB', score: 74.2 },
+        ],
+        done: true,
+      });
+      return { ok: true, data: { started: true }, error: null };
+    },
+    async detect_nat_cgnat() {
+      seedInitial();
+      return { ok: true, data: { started: true }, error: null };
+    },
+    async get_fullcone_nat() {
+      return { ok: true, data: { supported: true, enabled: false }, error: null };
+    },
+    async set_fullcone_nat(enable) {
+      return { ok: true, data: { enabled: Boolean(enable) }, error: null };
+    },
+    async run_dns_benchmark() {
+      seedInitial();
+      return { ok: true, data: { started: true }, error: null };
+    },
+    async run_ipv4_vs_ipv6() {
+      seedInitial();
+      return { ok: true, data: { started: true }, error: null };
+    },
+    async run_mtu_probe() {
+      seedInitial();
+      return { ok: true, data: { started: true }, error: null };
+    },
+    async get_wifi_5ghz_health() {
+      seedInitial();
+      return { ok: true, data: { started: true }, error: null };
+    },
+    async set_wifi_5ghz_settings(ofdma, bandwidth, channel) {
+      emit('wifi_5ghz', {
+        supported: true,
+        channel: channel || '44',
+        auto_channel: channel === 'Auto',
+        bandwidth: bandwidth || '80MHz',
+        tx_power: '100%',
+        mu_mimo: true,
+        ofdma: ofdma ?? true,
+        twt: false,
+        bss_color: true,
+        txbf: true,
+        weak_count: 1,
+        clients: [
+          { hostname: 'Meta Quest 3S', mac_masked: 'A4:C1:**:**:9E:12', rssi_dbm: -77, dl_phy_mbps: 144, ul_phy_mbps: 1, weak_signal: true },
+        ],
+      });
+      return { ok: true, data: { started: true }, error: null };
+    },
+    async set_pro_ssh_enabled(enabled) {
+      return { ok: true, data: { pro_ssh_enabled: Boolean(enabled) }, error: null };
+    },
+    async run_ssh_hardware_health() {
+      emit('ssh_health', {
+        max_c: 64.2,
+        cpu_pct: 14.5,
+        hwnat_sessions: 412,
+        qdisc: 'fq_codel',
+        verdict: 'router_healthy',
+        verdict_text: 'Router hardware is healthy — current ceiling is tower RF (SINR/RBs), not device thermals or CPU.',
+      });
       return { ok: true, data: { started: true }, error: null };
     },
     async start_gateway_hunter() {

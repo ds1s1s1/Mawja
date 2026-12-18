@@ -22,15 +22,26 @@ except ImportError:
 
 from . import __version__
 from .constants import (
-    ANTENNA_MODES, APP_NAME, BAND_PRESETS, COLOR_DANGER, COLOR_SUCCESS, COLOR_TEXT_MUTED,
-    COLOR_WARN, DNS_PRESETS, INDIVIDUAL_4G_BANDS, INDIVIDUAL_5G_BANDS, ISSUES_URL, NETWORK_MODES,
-    PING_SERVERS, RADAR_SCAN_BANDS, REPO_URL, ROUTER_MODELS,
+    ANTENNA_MODES, APP_NAME, BAND_PRESET_NR_BANDS, BAND_PRESETS, COLOR_DANGER, COLOR_SUCCESS,
+    COLOR_TEXT_MUTED, COLOR_WARN, DNS_PRESETS, INDIVIDUAL_4G_BANDS, INDIVIDUAL_5G_BANDS,
+    ISSUES_URL, NETWORK_MODES, PING_SERVERS, RADAR_SCAN_BANDS, REPO_URL, ROUTER_MODELS,
 )
 from .i18n import LANGUAGES, get_language, set_language, system_language, tr, tr_noop
 from .locales import TRANSLATIONS
 from .routers.huawei import HuaweiController, decode_lte_band_mask
 from .routers.tplink import TPLinkController
 from .routers.zte import ZTEController
+from .services.benchmarks import (
+    compute_composite_score, measure_download_mbps, measure_upload_mbps,
+    run_dns_benchmark, run_ipv4_vs_ipv6_check, run_ookla_cli_speedtest,
+)
+from .services.diagnostics import (
+    detect_stun_nat, probe_path_mtu, read_ssh_hardware_health,
+)
+from .services.watchdogs import (
+    check_band_guard_drift, snapshot_band_state, verify_or_revert_band_lock,
+)
+from .services.windows_net import apply_windows_dns as win_apply_windows_dns
 from .signal_utils import band_mask, describe_tower, local_ip_towards, parse_db_num
 from .storage import load_profiles, load_settings, save_profiles, save_settings
 from .telemetry import TelemetryClient, build_telemetry_payload, format_exception_traceback
@@ -308,9 +319,11 @@ class MawjaAPI:
         self._locked_hex_target = 'AUTO'
         self._locked_mode_target = '00'
         self._locked_nr_list = []
+        self._device_info = {}
 
         # Guard / watchdog flags
         self._auto_reattach = True
+        self._safe_lock = True
         self._ca_keepalive = True
         self._band_guard = True
         self._ping_guard = False
@@ -318,6 +331,7 @@ class MawjaAPI:
         self._auto_pin = False
         self._ping_limit_ms = 130.0
         self._ping_server_label = next(iter(PING_SERVERS.keys()))
+        self._pro_ssh_enabled = bool(self._settings.get('pro_ssh_enabled', False))
 
         # Antenna alignment state
         self._alignment_active = False
@@ -502,6 +516,7 @@ class MawjaAPI:
         self._locked_hex_target = 'AUTO'
         self._locked_mode_target = '00'
         self._locked_nr_list = []
+        self._device_info = {}
 
     def _shutdown(self):
         """Called when the WebView window closes."""
@@ -521,6 +536,7 @@ class MawjaAPI:
             'engine': self._active_engine,
             'model': self._active_model,
             'ip': self._active_ip,
+            'device_info': dict(self._device_info),
             'capabilities': self._engine_capabilities(self._active_engine),
         }
 
@@ -540,6 +556,11 @@ class MawjaAPI:
                 'antenna_modes': ['internal', 'external'],
                 'sms_send': True,
                 'neighbors': False,
+                'fullcone_nat': True,
+                'wifi_5ghz': True,
+                'iqos_check': True,
+                'ssh_pro_health': True,
+                'band_guard': True,
             }
         if engine == 'huawei':
             hw = self._huawei_client
@@ -613,7 +634,10 @@ class MawjaAPI:
                 'es': dict(TRANSLATIONS.get('es', {})),
             },
             'models': {name: dict(cfg) for name, cfg in ROUTER_MODELS.items()},
-            'presets': [{'bands': b, 'mask': m, 'desc': d} for b, m, d in BAND_PRESETS],
+            'presets': [
+                {'bands': b, 'mask': m, 'desc': d, 'nr_bands': list(BAND_PRESET_NR_BANDS.get(b, []))}
+                for b, m, d in BAND_PRESETS
+            ],
             'custom_presets': [dict(p) for p in self._custom_presets],
             'bands_4g': [
                 {
@@ -653,6 +677,7 @@ class MawjaAPI:
                 **self._settings,
                 'language': lang,
                 'telemetry_enabled': self._telemetry_enabled,
+                'pro_ssh_enabled': self._pro_ssh_enabled,
             },
             'telemetry_endpoint_configured': bool(self._telemetry.resolve_endpoint()),
             'local_ip': local_ip_towards(self._active_ip),
@@ -661,6 +686,7 @@ class MawjaAPI:
             'task': {'busy': self._is_running_task, 'label': self._busy_label, 'progress': None},
             'watchdogs': {
                 'auto_reattach': self._auto_reattach,
+                'safe_lock': self._safe_lock,
                 'ca_keepalive': self._ca_keepalive,
                 'band_guard': self._band_guard,
                 'ping_guard': self._ping_guard,
@@ -822,10 +848,18 @@ class MawjaAPI:
         with self._logs_lock:
             recent = '\n'.join(f"[{e['ts']}] {e['text']}" for e in self._logs[-25:]) or 'No logs.'
         sig = self._last_signal or {}
+        dev_line = ''
+        if self._device_info.get('model_name') or self._device_info.get('software_version'):
+            dev_line = (
+                f"Device     : {self._device_info.get('model_name', '--')} "
+                f"(HW {self._device_info.get('hardware_version', '--')} | "
+                f"FW {self._device_info.get('software_version', '--')})\n"
+            )
         report = (
             f'=== {APP_NAME} {__version__} diagnostic report ===\n'
             f"Time       : {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
             f"Model      : {self._active_model or '--'}\n"
+            f'{dev_line}'
             f'Language   : {get_language()}\n'
             f"Bands      : {sig.get('band_disp', '--')}\n"
             f"4G Signal  : RSRP {sig.get('rsrp_str', '--')} | SINR {sig.get('sinr_str', '--')} | RSRQ {sig.get('rsrq_str', '--')}\n"
@@ -892,6 +926,10 @@ class MawjaAPI:
                     self._tplink_client = TPLinkController(self._active_ip, self._saved_pwd, log_callback=self._append_log)
                     with self._api_lock:
                         first = self._tplink_client.get_signal()
+                        try:
+                            self._device_info = self._tplink_client.get_device_info() or {}
+                        except Exception:
+                            self._device_info = {}
                     self._active_engine = 'tplink'
                     if self._tplink_client.ip != self._active_ip:
                         self._active_ip = self._tplink_client.ip
@@ -960,9 +998,11 @@ class MawjaAPI:
 
     def disconnect(self):
         self._alignment_active = False
+        self._advisor_action = None
         self._active_engine = None
         self._close_active_sessions()
         self._last_signal = None
+        self._emit('assistant', {'text': '', 'has_action': False})
         self._emit('connection', self._connection_snapshot('disconnected'))
         self._emit('signal', None)
         return _ok({'connected': False})
@@ -1096,13 +1136,21 @@ class MawjaAPI:
         return unified
 
     def _read_unified_signal(self):
+        if not self._active_engine:
+            raise RuntimeError(tr('Connect to the router first.'))
         if self._active_engine == 'tplink':
+            if self._tplink_client is None:
+                raise RuntimeError(tr('Connect to the router first.'))
             with self._api_lock:
                 raw = self._tplink_client.get_signal()
             return self._build_unified_signal(raw, raw.get('locked_hex'))
         if self._active_engine == 'zte':
+            if self._zte_client is None:
+                raise RuntimeError(tr('Connect to the router first.'))
             raw = self._zte_client.get_signal()
             return self._build_unified_signal(raw, self._decode_locked_hex(self._locked_hex_target))
+        if self._huawei_client is None:
+            raise RuntimeError(tr('Connect to the router first.'))
         with self._api_lock:
             raw = self._huawei_client.get_signal()
         locked = raw.get('locked_hex') or self._decode_locked_hex(self._locked_hex_target)
@@ -1170,6 +1218,35 @@ class MawjaAPI:
             if not silent:
                 self._append_log(tr('Error: {error}', error=e))
 
+    def _resolve_nr_bands_for_preset(self, lte_hex, mode='00', explicit_nr=None, preset_label=''):
+        """Ensure 4G+5G presets/benchmarks never silently wipe 5G NR bands on TP-Link."""
+        if explicit_nr is not None:
+            return [int(x) for x in explicit_nr if str(x).isdigit()]
+        if preset_label and preset_label in BAND_PRESET_NR_BANDS:
+            return list(BAND_PRESET_NR_BANDS[preset_label])
+        if self._active_engine != 'tplink':
+            return []
+        mode_s = str(mode or '00').strip()
+        if mode_s in ('03', '4G Only', '4G Preferred', '3G Only'):
+            return []
+        if str(lte_hex or '').strip().upper() == 'AUTO':
+            return []
+        if self._locked_nr_list:
+            return list(self._locked_nr_list)
+        if self._tplink_client is not None:
+            try:
+                with self._api_lock:
+                    info = self._tplink_client.get_band_search_info() or {}
+                sel5 = [int(x) for x in (info.get('sel_5g') or []) if str(x).isdigit()]
+                if sel5:
+                    return sel5
+                avail5 = [int(x) for x in (info.get('avail_5g') or []) if str(x).isdigit()]
+                if avail5:
+                    return avail5
+            except Exception:
+                pass
+        return [77, 78]
+
     def _apply_band_raw(self, lte_hex, mode='00', nr_bands_list=None, silent=False, allow_reattach=True):
         self._locked_hex_target = lte_hex
         self._locked_mode_target = mode
@@ -1189,6 +1266,36 @@ class MawjaAPI:
             self._perform_wan_reattach(silent=silent)
             self._flush_windows_dns()
 
+    def _apply_band_with_safe_lock(self, lte_hex, mode='00', nr_bands_list=None, *, silent=False,
+                                   allow_reattach=True, timeout=15.0):
+        """Apply band lock and auto-revert via Safe-Lock if cellular/5G attach fails."""
+        snap = None
+        if self._safe_lock and self._active_engine == 'tplink':
+            with self._api_lock:
+                snap = snapshot_band_state(self._active_engine, self._tplink_client)
+
+        self._apply_band_raw(lte_hex, mode, nr_bands_list, silent=silent, allow_reattach=allow_reattach)
+
+        if not (self._safe_lock and self._active_engine == 'tplink' and snap is not None):
+            return {'ok': True, 'reverted': False, 'reason': ''}
+
+        require_nr = bool(self._locked_nr_list) and str(mode or '00').strip() in ('00', '08', '5G/4G', '5G Preferred', '5G Only')
+
+        def _revert_fn(rev_hex, rev_mode, rev_nr):
+            self._apply_band_raw(rev_hex, rev_mode, rev_nr, silent=True, allow_reattach=True)
+
+        with self._api_lock:
+            verdict = verify_or_revert_band_lock(
+                self._active_engine, self._tplink_client, snap,
+                require_nr=require_nr, timeout=timeout, poll_interval=1.0, apply_fn=_revert_fn,
+            )
+        if not verdict['ok']:
+            warn = f"Safe-Lock reverted ({verdict['reason']})."
+            self._append_log(warn)
+            if not silent:
+                self._toast(warn, level='warn')
+        return verdict
+
     def reattach_wan(self):
         if not self._active_engine:
             return _err(tr('Connect to the router first.'))
@@ -1207,25 +1314,27 @@ class MawjaAPI:
 
         return self._start_exclusive_task(tr('Reconnecting...'), _work)
 
-    def apply_band_preset(self, lte_hex, mode='00'):
+    def apply_band_preset(self, lte_hex, mode='00', nr_bands=None, preset_label=''):
         if not self._active_engine:
             return _err(tr('Connect to the router first.'))
         mask = str(lte_hex or '').strip()
         if not mask:
             return _err(tr('Unknown preset. Pick one from the list.'))
         mode_code = str(mode or '00').strip()
+        resolved_nr = self._resolve_nr_bands_for_preset(mask, mode_code, explicit_nr=nr_bands, preset_label=preset_label)
 
         def _work():
             self._append_log(tr('Applying the preset...'))
-            self._apply_band_raw(mask, mode_code, silent=False, allow_reattach=True)
+            verdict = self._apply_band_with_safe_lock(mask, mode_code, resolved_nr, silent=False, allow_reattach=True)
             time.sleep(2.2)
             self._trigger_ca_burst()
             sig = self._read_unified_signal()
             self._last_signal = sig
             self._emit('signal', sig)
-            msg = tr('Preset locked and CA refreshed.')
-            self._append_log(msg)
-            self._toast(msg, level='success')
+            if verdict.get('ok', True):
+                msg = tr('Preset locked and CA refreshed.')
+                self._append_log(msg)
+                self._toast(msg, level='success')
 
         return self._start_exclusive_task(tr('Locking bands...'), _work)
 
@@ -1247,15 +1356,16 @@ class MawjaAPI:
         def _work():
             self._append_log(tr('Locking bands: 4G [{bands_4g}] | 5G [{bands_5g}]...',
                                 bands_4g=names_4g, bands_5g=names_5g))
-            self._apply_band_raw(lte_hex, mode_code, sel_5g, silent=False, allow_reattach=True)
+            verdict = self._apply_band_with_safe_lock(lte_hex, mode_code, sel_5g, silent=False, allow_reattach=True)
             time.sleep(2.2)
             self._trigger_ca_burst()
             sig = self._read_unified_signal()
             self._last_signal = sig
             self._emit('signal', sig)
-            msg = tr('Bands locked and CA refreshed.')
-            self._append_log(msg)
-            self._toast(msg, level='success')
+            if verdict.get('ok', True):
+                msg = tr('Bands locked and CA refreshed.')
+                self._append_log(msg)
+                self._toast(msg, level='success')
 
         return self._start_exclusive_task(tr('Locking bands...'), _work)
 
@@ -1304,6 +1414,9 @@ class MawjaAPI:
                 self._append_log(summary)
                 self._toast(summary, level='warn')
             self._emit('native_scan', {'target': tgt, 'bands': bands, 'summary': summary, 'error': None})
+            current_isp = [b for b in bands if b.get('current_isp')]
+            other_isp = [b for b in bands if not b.get('current_isp')]
+            self._emit('operator_radar', {'target': tgt, 'current_isp': current_isp, 'other_carriers': other_isp})
 
         return self._start_exclusive_task(tr('Scanning {target} bands...', target=label), _work)
 
@@ -1318,7 +1431,7 @@ class MawjaAPI:
             with self._api_lock:
                 info = self._tplink_client.get_band_search_info()
             avail_4g = info.get('avail_4g') or info.get('sel_4g') or []
-            sel_5g = info.get('sel_5g') or ['77']
+            sel_5g = info.get('sel_5g') or ['77', '78']
             if not avail_4g:
                 self._append_log(tr('Could not find any available 4G bands. Try again.'))
                 return
@@ -1332,7 +1445,8 @@ class MawjaAPI:
                     continue
                 self._append_log(tr('   Testing B{band}...', band=b))
                 self._apply_band_raw(f'{band_mask([b]):X}', '00', nr_ints, silent=True, allow_reattach=True)
-                time.sleep(5)
+                with self._api_lock:
+                    self._tplink_client.wait_for_attach(require_nr=False, timeout=10.0, poll_interval=1.0)
                 best_r = -999
                 for _ in range(3):
                     with self._api_lock:
@@ -1344,7 +1458,7 @@ class MawjaAPI:
                                 best_r = val
                     if best_r > -999:
                         break
-                    time.sleep(1.5)
+                    time.sleep(1.2)
                 if best_r > -999:
                     scored.append((best_r, b))
                     self._append_log(f'      B{b} -> RSRP {best_r}dBm')
@@ -1357,25 +1471,132 @@ class MawjaAPI:
             combo_name = '+'.join('B' + b for b in best4) + ' + ' + '+'.join('n' + n for n in sel_5g)
             self._append_log(tr('Locking the best combination: {bands} and measuring CA...', bands=combo_name))
             self._apply_band_raw(f'{band_mask(best4):X}', '00', nr_ints, silent=False, allow_reattach=True)
-            time.sleep(6)
-            self._trigger_ca_burst()
-            time.sleep(2)
             with self._api_lock:
-                cells = self._tplink_client.get_connected_cells()
-            n4 = sum(1 for c in cells if c['nt'] in (3, 7))
-            n5 = sum(1 for c in cells if c['nt'] == 8)
+                self._tplink_client.wait_for_attach(require_nr=bool(nr_ints), timeout=12.0, poll_interval=1.0)
+
+            # Bug #10 fix: RG500L takes 6-7s under load to wake 5G NR and update RI/MCS/RBs.
+            # Run a sustained 9s download load and sample serving cells at t=5s and t=9s.
+            stop_load = threading.Event()
+            load_samples = []
+
+            def _load_worker():
+                measure_download_mbps(duration_sec=9.0, stop_check=lambda: self._closed or stop_load.is_set())
+
+            lt = threading.Thread(target=_load_worker, daemon=True)
+            lt.start()
+            time.sleep(5.0)
+            s1 = self._read_unified_signal()
+            load_samples.append(s1)
+            time.sleep(4.0)
+            s2 = self._read_unified_signal()
+            load_samples.append(s2)
+            stop_load.set()
+            lt.join(timeout=1.5)
+
+            sig = load_samples[-1]
+            n4 = (1 if sig.get('lte_pcell') else 0) + len(sig.get('lte_scells') or [])
+            n5 = (1 if sig.get('nr_pcell') else 0) + len(sig.get('nr_scells') or [])
             ca4 = tr('available ✓') if n4 >= 2 else tr('not available (the tower gives a single 4G carrier)')
             endc = tr('available ✓') if n5 >= 1 else tr('not available right now')
             summary = tr('4G dual CA: {ca4}  |  4G+5G: {endc}', ca4=ca4, endc=endc)
             self._append_log(tr('Result: active 4G cells={n4}, active 5G cells={n5}', n4=n4, n5=n5))
+            if sig.get('rf_detail'):
+                self._append_log(f"Loaded RF: {sig['rf_detail']}")
             self._append_log(summary)
             self._append_log(tr('Locked to: {bands}', bands=combo_name))
             self._emit('ca_test', {'summary': summary, 'combo': combo_name, 'n4': n4, 'n5': n5})
-            sig = self._read_unified_signal()
             self._last_signal = sig
             self._emit('signal', sig)
 
         return self._start_exclusive_task(tr('Testing CA...'), _work)
+
+    def run_smart_band_optimizer(self, profile='balanced'):
+        """Smart Band Optimizer v2: native 4G+5G scan, operator radar, and 4G+5G combo bench."""
+        if self._active_engine != 'tplink' or self._tplink_client is None:
+            msg = tr('Native router band scan is only supported on TP-Link NX600 routers.')
+            return _err(msg)
+
+        def _work():
+            self._append_log('Smart Band Optimizer v2: scanning 4G + 5G bands...')
+            scan4 = self._tplink_client.scan_native_bands(target='4g')
+            scan5 = self._tplink_client.scan_native_bands(target='5g')
+            b4_all = scan4.get('bands') or []
+            b5_all = scan5.get('bands') or []
+
+            cur4 = [b for b in b4_all if b.get('current_isp')]
+            cur5 = [b for b in b5_all if b.get('current_isp')]
+            oth4 = [b for b in b4_all if not b.get('current_isp')]
+            oth5 = [b for b in b5_all if not b.get('current_isp')]
+            self._emit('operator_radar', {
+                'target': '4g+5g',
+                'current_isp': cur4 + cur5,
+                'other_carriers': oth4 + oth5,
+            })
+
+            isp4_nums = sorted({int(x['band'][1:]) for x in cur4 if x['band'].upper().startswith('B') and x['band'][1:].isdigit()})
+            isp5_nums = sorted({int(x['band'][1:]) for x in cur5 if x['band'].upper().startswith('N') and x['band'][1:].isdigit()})
+            if not isp4_nums:
+                isp4_nums = [1, 3, 28]
+            if not isp5_nums:
+                isp5_nums = [77, 78]
+
+            combos = []
+            if 3 in isp4_nums:
+                combos.append(([3], isp5_nums))
+            if 1 in isp4_nums and 3 in isp4_nums:
+                combos.append(([1, 3], isp5_nums))
+            if 1 in isp4_nums and 3 in isp4_nums and 40 in isp4_nums:
+                combos.append(([1, 3, 40], isp5_nums))
+            if 28 in isp4_nums and 3 in isp4_nums:
+                combos.append(([28, 3], isp5_nums))
+            combos.append((isp4_nums[:4], isp5_nums))
+
+            dedup = []
+            seen = set()
+            for l4, l5 in combos:
+                key = (tuple(sorted(l4)), tuple(sorted(l5)))
+                if key not in seen:
+                    seen.add(key)
+                    dedup.append((list(key[0]), list(key[1])))
+
+            rows = []
+            for idx, (l4, l5) in enumerate(dedup, 1):
+                label = ' + '.join([*(f'B{b}' for b in l4), *(f'n{n}' for n in l5)])
+                mask = f'{band_mask(l4):X}'
+                self._emit('task_status', {'busy': True, 'label': f'{label} ({idx}/{len(dedup)})',
+                                           'progress': round(idx / len(dedup), 2)})
+                try:
+                    verdict = self._apply_band_with_safe_lock(mask, '00', l5, silent=True, allow_reattach=True)
+                    if not verdict.get('ok', True):
+                        continue
+                    with self._api_lock:
+                        self._tplink_client.wait_for_attach(require_nr=bool(l5), timeout=12.0, poll_interval=1.0)
+                    idle_p, idle_j = self._measure_ping('1.1.1.1', count=3)
+                    dl_res = measure_download_mbps(duration_sec=5.5, stop_check=lambda: self._closed)
+                    ul_res = measure_upload_mbps(duration_sec=3.0, stop_check=lambda: self._closed)
+                    score = compute_composite_score(dl_res['dl_mbps'], ul_res['ul_mbps'], idle_p, idle_j, 0.0, profile=profile)
+                    rows.append({
+                        'bands': label, 'mask': mask, 'nr_bands': l5,
+                        'ping_ms': idle_p, 'jitter_ms': idle_j,
+                        'mbps': dl_res['dl_mbps'], 'ul_mbps': ul_res['ul_mbps'],
+                        'provider': dl_res['provider'], 'score': score,
+                    })
+                    rows.sort(key=lambda r: r['score'], reverse=True)
+                    self._emit('benchmark', {'kind': 'smart', 'rows': list(rows), 'done': False})
+                except Exception as exc:
+                    self._append_log(f'   Skipped {label}: {exc}')
+
+            if rows:
+                rows.sort(key=lambda r: r['score'], reverse=True)
+                self._emit('benchmark', {'kind': 'smart', 'rows': list(rows), 'done': True})
+                best = rows[0]
+                self._apply_band_with_safe_lock(best['mask'], '00', best['nr_bands'], silent=False, allow_reattach=True)
+                sig = self._read_unified_signal()
+                self._last_signal = sig
+                self._emit('signal', sig)
+                self._toast(f"Smart Optimizer locked {best['bands']} ({best['mbps']} / {best['ul_mbps']} Mbps)", level='success')
+
+        return self._start_exclusive_task('Smart Band Optimizer v2...', _work)
 
     # ------------------------------------------------------------------ tower scan & cell lock
 
@@ -1619,59 +1840,18 @@ class MawjaAPI:
     # ------------------------------------------------------------------ speed & optimizer
 
     def _measure_download_mbps(self, duration_sec=8.0, emit_live=True):
-        stop_evt = threading.Event()
-        start_time = time.time()
-        warmup_end = start_time + 1.5
-        end_time = start_time + duration_sec
-        bytes_after = [0]
-        all_bytes = [0]
-        lock = threading.Lock()
-        url = 'https://speed.cloudflare.com/__down?bytes=100000000'
-
-        def _worker():
-            sess = requests.Session()
-            while not stop_evt.is_set() and time.time() < end_time:
-                try:
-                    with sess.get(url, stream=True, timeout=4) as r:
-                        for chunk in r.iter_content(chunk_size=65536):
-                            now = time.time()
-                            if stop_evt.is_set() or now >= end_time:
-                                break
-                            if chunk:
-                                with lock:
-                                    all_bytes[0] += len(chunk)
-                                    if now >= warmup_end:
-                                        bytes_after[0] += len(chunk)
-                except Exception:
-                    break
-
-        for _ in range(12):
-            threading.Thread(target=_worker, daemon=True).start()
-
-        while time.time() < end_time and not self._closed:
-            time.sleep(0.25)
-            now = time.time()
-            elapsed = max(0.1, now - start_time)
+        def _prog(mbps, prog):
             if emit_live:
-                mbps = round(
-                    (bytes_after[0] * 8) / (max(0.2, now - warmup_end) * 1_000_000), 1
-                ) if now > warmup_end else round((all_bytes[0] * 8) / (elapsed * 1_000_000), 1)
-                self._emit('speed', {
-                    'mbps': mbps,
-                    'progress': round(min(1.0, elapsed / duration_sec), 3),
-                    'done': False,
-                })
+                self._emit('speed', {'mbps': mbps, 'progress': prog, 'done': False})
 
-        stop_evt.set()
-        final_mbps = round((bytes_after[0] * 8) / (max(1.0, time.time() - warmup_end) * 1_000_000), 2)
-        if final_mbps < 0.5:
-            try:
-                st = speedtest.Speedtest(secure=True)
-                st.get_best_server()
-                final_mbps = round(st.download(threads=16) / 1_000_000, 2)
-            except Exception:
-                pass
-        return final_mbps
+        res = measure_download_mbps(
+            duration_sec=duration_sec,
+            on_progress=_prog if emit_live else None,
+            stop_check=lambda: self._closed,
+        )
+        if res.get('blocked_providers'):
+            self._append_log('Mirror failover: ' + ', '.join(res['blocked_providers']) + f" -> {res['provider']}")
+        return res['dl_mbps'], res['provider']
 
     def run_speedtest(self, server_label=None):
         target_ip = PING_SERVERS.get(server_label or self._ping_server_label, '1.1.1.1')
@@ -1680,9 +1860,39 @@ class MawjaAPI:
             self._append_log(tr('Running an 8-second multi-stream speed test...'))
             idle_p, idle_j = self._measure_ping(target_ip, count=4)
             self._emit('speed', {'mbps': 0.0, 'progress': 0.05, 'idle_ping': idle_p, 'jitter': idle_j, 'done': False})
-            mbps = self._measure_download_mbps(duration_sec=8.0, emit_live=True)
-            self._emit('speed', {'mbps': mbps, 'progress': 1.0, 'idle_ping': idle_p, 'jitter': idle_j, 'done': True})
-            self._append_log(tr('Speed test result: {mbps} Mbps | Ping: {ping} ms', mbps=mbps, ping=idle_p))
+
+            ookla = run_ookla_cli_speedtest()
+            if ookla:
+                self._emit('speed', {
+                    'mbps': ookla['dl_mbps'],
+                    'ul_mbps': ookla['ul_mbps'],
+                    'progress': 1.0,
+                    'idle_ping': ookla['idle_ping'],
+                    'jitter': ookla['jitter'],
+                    'loaded_ping': ookla['loaded_dl_ping'],
+                    'loaded_ul_ping': ookla['loaded_ul_ping'],
+                    'loss_pct': ookla['loss_pct'],
+                    'provider': ookla['provider'],
+                    'done': True,
+                })
+                self._append_log(
+                    f"Ookla CLI: DL {ookla['dl_mbps']} Mbps | UL {ookla['ul_mbps']} Mbps | "
+                    f"Ping {ookla['idle_ping']}ms | Loss {ookla['loss_pct']}%"
+                )
+                return
+
+            mbps, provider = self._measure_download_mbps(duration_sec=8.0, emit_live=True)
+            ul_res = measure_upload_mbps(duration_sec=3.5, stop_check=lambda: self._closed)
+            self._emit('speed', {
+                'mbps': mbps,
+                'ul_mbps': ul_res['ul_mbps'],
+                'progress': 1.0,
+                'idle_ping': idle_p,
+                'jitter': idle_j,
+                'provider': provider,
+                'done': True,
+            })
+            self._append_log(tr('Speed test result: {mbps} Mbps | Ping: {ping} ms', mbps=mbps, ping=idle_p) + f" | UL: {ul_res['ul_mbps']} Mbps ({provider})")
 
         return self._start_exclusive_task(tr('Running speed test...'), _work)
 
@@ -1702,8 +1912,9 @@ class MawjaAPI:
                         load_pings.append(p)
 
             threading.Thread(target=_sampler, daemon=True).start()
-            dl_mbps = self._measure_download_mbps(duration_sec=6.5, emit_live=True)
+            dl_mbps, provider = self._measure_download_mbps(duration_sec=6.5, emit_live=True)
             stop_ping.set()
+            ul_res = measure_upload_mbps(duration_sec=3.5, stop_check=lambda: self._closed)
 
             loaded_p = round(sum(load_pings) / len(load_pings), 1) if load_pings else idle_p
             delta = round(max(0.0, loaded_p - idle_p), 1)
@@ -1711,6 +1922,7 @@ class MawjaAPI:
 
             self._emit('speed', {
                 'mbps': dl_mbps,
+                'ul_mbps': ul_res['ul_mbps'],
                 'progress': 1.0,
                 'idle_ping': idle_p,
                 'jitter': idle_j,
@@ -1719,6 +1931,7 @@ class MawjaAPI:
                 'grade': grade_text,
                 'grade_letter': letter,
                 'grade_level': level,
+                'provider': provider,
                 'done': True,
             })
             self._append_log(tr('Load test result: {mbps} Mbps | Idle: {idle}ms | Load: {loaded}ms — {grade}',
@@ -1740,15 +1953,22 @@ class MawjaAPI:
                                            'progress': round(idx / len(presets), 2)})
                 self._append_log(tr('Testing {band}...', band=bands))
                 try:
-                    self._apply_band_raw(mask, '00', silent=True, allow_reattach=True)
-                    time.sleep(4.5)
+                    nr_list = self._resolve_nr_bands_for_preset(mask, '00', preset_label=bands)
+                    verdict = self._apply_band_with_safe_lock(mask, '00', nr_list, silent=True, allow_reattach=True)
+                    if not verdict.get('ok', True):
+                        continue
+                    if self._active_engine == 'tplink' and self._tplink_client is not None:
+                        with self._api_lock:
+                            self._tplink_client.wait_for_attach(require_nr=bool(nr_list), timeout=12.0, poll_interval=1.0)
+                    else:
+                        time.sleep(4.5)
                     avg_p, jitter = self._measure_ping(target_ip, count=5)
                     self._append_log(f'   --> Ping: {avg_p} ms | Jitter: {jitter} ms')
                     score = round(avg_p + jitter * 1.5, 1)
-                    results.append((score, avg_p, jitter, bands, mask))
+                    results.append((score, avg_p, jitter, bands, mask, nr_list))
                     ranked = [
-                        {'bands': b, 'mask': m, 'ping_ms': p, 'jitter_ms': j, 'mbps': None, 'score': sc}
-                        for sc, p, j, b, m in sorted(results, key=lambda r: r[0])
+                        {'bands': b, 'mask': m, 'nr_bands': nl, 'ping_ms': p, 'jitter_ms': j, 'mbps': None, 'ul_mbps': None, 'score': sc}
+                        for sc, p, j, b, m, nl in sorted(results, key=lambda r: r[0])
                     ]
                     self._emit('benchmark', {'kind': 'ping', 'rows': ranked, 'done': False})
                 except Exception:
@@ -1756,15 +1976,15 @@ class MawjaAPI:
             if results:
                 results.sort(key=lambda r: r[0])
                 ranked = [
-                    {'bands': b, 'mask': m, 'ping_ms': p, 'jitter_ms': j, 'mbps': None, 'score': sc}
-                    for sc, p, j, b, m in results
+                    {'bands': b, 'mask': m, 'nr_bands': nl, 'ping_ms': p, 'jitter_ms': j, 'mbps': None, 'ul_mbps': None, 'score': sc}
+                    for sc, p, j, b, m, nl in results
                 ]
                 self._emit('benchmark', {'kind': 'ping', 'rows': ranked, 'done': True})
-                _, best_ping, _, best_bands, best_mask = results[0]
+                _, best_ping, _, best_bands, best_mask, best_nr = results[0]
                 msg = tr('Locked the best gaming band: {band} (ping {ping}ms)', band=best_bands, ping=best_ping)
                 self._append_log(msg)
-                self._apply_band_raw(best_mask, '00', silent=False, allow_reattach=True)
-                time.sleep(3)
+                self._apply_band_with_safe_lock(best_mask, '00', best_nr, silent=False, allow_reattach=True)
+                time.sleep(2.5)
                 sig = self._read_unified_signal()
                 self._last_signal = sig
                 self._emit('signal', sig)
@@ -1772,9 +1992,10 @@ class MawjaAPI:
 
         return self._start_exclusive_task(tr('Benchmarking ping...'), _work)
 
-    def run_speed_benchmark(self):
+    def run_speed_benchmark(self, profile='balanced', server_label=None):
         if not self._active_engine:
             return _err(tr('Connect to the router first.'))
+        target_ip = PING_SERVERS.get(server_label or self._ping_server_label, '1.1.1.1')
 
         def _work():
             self._append_log(tr('Searching for the fastest band for downloads...'))
@@ -1785,14 +2006,38 @@ class MawjaAPI:
                                            'progress': round(idx / len(presets), 2)})
                 self._append_log(tr('Testing speed on {band}...', band=bands))
                 try:
-                    self._apply_band_raw(mask, '00', silent=True, allow_reattach=True)
-                    time.sleep(4.5)
-                    mbps = self._measure_download_mbps(duration_sec=6.5, emit_live=True)
-                    self._append_log(f'   --> Speed: {mbps} Mbps')
-                    results.append((mbps, bands, mask))
+                    nr_list = self._resolve_nr_bands_for_preset(mask, '00', preset_label=bands)
+                    verdict = self._apply_band_with_safe_lock(mask, '00', nr_list, silent=True, allow_reattach=True)
+                    if not verdict.get('ok', True):
+                        continue
+                    if self._active_engine == 'tplink' and self._tplink_client is not None:
+                        with self._api_lock:
+                            self._tplink_client.wait_for_attach(require_nr=bool(nr_list), timeout=14.0, poll_interval=1.0)
+                    else:
+                        time.sleep(4.5)
+
+                    load_pings = []
+                    stop_ping = threading.Event()
+
+                    def _ping_sampler():
+                        while not stop_ping.is_set() and not self._closed:
+                            p, _ = self._measure_ping(target_ip, count=1)
+                            if p < 900:
+                                load_pings.append(p)
+
+                    threading.Thread(target=_ping_sampler, daemon=True).start()
+                    mbps, provider = self._measure_download_mbps(duration_sec=6.0, emit_live=True)
+                    stop_ping.set()
+                    ul_res = measure_upload_mbps(duration_sec=3.5, stop_check=lambda: self._closed)
+                    ul_mbps = ul_res['ul_mbps']
+                    loaded_p = round(sum(load_pings) / len(load_pings), 1) if load_pings else 0.0
+                    comp_score = compute_composite_score(mbps, ul_mbps, loaded_p or 50.0, profile=profile)
+                    self._append_log(f'   --> DL: {mbps} Mbps | UL: {ul_mbps} Mbps | Loaded Ping: {loaded_p}ms | Score: {comp_score} ({provider})')
+                    results.append((comp_score, mbps, ul_mbps, loaded_p, provider, bands, mask, nr_list))
                     ranked = [
-                        {'bands': b, 'mask': m, 'ping_ms': None, 'jitter_ms': None, 'mbps': sp, 'score': sp}
-                        for sp, b, m in sorted(results, key=lambda r: r[0], reverse=True)
+                        {'bands': b, 'mask': m, 'nr_bands': nl, 'ping_ms': lp or None, 'jitter_ms': None,
+                         'mbps': dl, 'ul_mbps': ul, 'provider': prov, 'score': sc}
+                        for sc, dl, ul, lp, prov, b, m, nl in sorted(results, key=lambda r: r[0], reverse=True)
                     ]
                     self._emit('benchmark', {'kind': 'speed', 'rows': ranked, 'done': False})
                 except Exception:
@@ -1800,15 +2045,16 @@ class MawjaAPI:
             if results:
                 results.sort(key=lambda r: r[0], reverse=True)
                 ranked = [
-                    {'bands': b, 'mask': m, 'ping_ms': None, 'jitter_ms': None, 'mbps': sp, 'score': sp}
-                    for sp, b, m in results
+                    {'bands': b, 'mask': m, 'nr_bands': nl, 'ping_ms': lp or None, 'jitter_ms': None,
+                     'mbps': dl, 'ul_mbps': ul, 'provider': prov, 'score': sc}
+                    for sc, dl, ul, lp, prov, b, m, nl in results
                 ]
                 self._emit('benchmark', {'kind': 'speed', 'rows': ranked, 'done': True})
-                best_mbps, best_bands, best_mask = results[0]
+                _, best_mbps, best_ul, _, _, best_bands, best_mask, best_nr = results[0]
                 msg = tr('Locked the fastest band: {band} ({mbps} Mbps)', band=best_bands, mbps=best_mbps)
-                self._append_log(msg)
-                self._apply_band_raw(best_mask, '00', silent=False, allow_reattach=True)
-                time.sleep(3)
+                self._append_log(f'{msg} | UL: {best_ul} Mbps')
+                self._apply_band_with_safe_lock(best_mask, '00', best_nr, silent=False, allow_reattach=True)
+                time.sleep(2.5)
                 sig = self._read_unified_signal()
                 self._last_signal = sig
                 self._emit('signal', sig)
@@ -1856,6 +2102,8 @@ class MawjaAPI:
             self._ca_keepalive = flag
         elif key == 'auto_reattach':
             self._auto_reattach = flag
+        elif key == 'safe_lock':
+            self._safe_lock = flag
         elif key == 'band_guard':
             self._band_guard = flag
         elif key == 'guard_5g':
@@ -2031,17 +2279,15 @@ class MawjaAPI:
                         time.sleep(2)
                         self.refresh_signal()
 
-                if (self._band_guard and self._locked_hex_target != 'AUTO'
-                        and self._active_engine == 'huawei' and self._huawei_client is not None):
+                if self._band_guard and self._active_engine in ('huawei', 'tplink'):
+                    client = self._huawei_client if self._active_engine == 'huawei' else self._tplink_client
                     with self._api_lock:
-                        net = self._huawei_client.get_net_mode()
-                    curr_hex = str(net.get('LTEBand', '')).strip().upper().replace('0X', '')
-                    target_hex = str(self._locked_hex_target).strip().upper().replace('0X', '')
-                    try:
-                        differs = bool(curr_hex) and int(curr_hex, 16) != int(target_hex, 16)
-                    except ValueError:
-                        differs = bool(curr_hex) and curr_hex != target_hex
+                        differs = check_band_guard_drift(
+                            self._active_engine, client,
+                            self._locked_hex_target, self._locked_mode_target, self._locked_nr_list,
+                        )
                     if differs:
+                        self._append_log('[Band Guard] Band drift detected; restoring locked target...')
                         self._apply_band_raw(self._locked_hex_target, self._locked_mode_target,
                                              self._locked_nr_list, silent=True, allow_reattach=True)
             except Exception:
@@ -2084,31 +2330,7 @@ class MawjaAPI:
 
     def apply_windows_dns(self, dns1=None, dns2=None):
         def _task():
-            flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-            applied = False
-            for adapter in ('Wi-Fi', 'Ethernet', 'إيثرنت', 'واي فاي'):
-                try:
-                    if dns1:
-                        res = subprocess.run(['netsh', 'interface', 'ip', 'set', 'dns', f'name={adapter}', 'static', str(dns1)],
-                                             capture_output=True, creationflags=flags, timeout=3)
-                        if dns2:
-                            subprocess.run(['netsh', 'interface', 'ip', 'add', 'dns', f'name={adapter}', str(dns2), 'index=2'],
-                                           capture_output=True, creationflags=flags, timeout=3)
-                    else:
-                        res = subprocess.run(['netsh', 'interface', 'ip', 'set', 'dns', f'name={adapter}', 'dhcp'],
-                                             capture_output=True, creationflags=flags, timeout=3)
-                    applied = applied or res.returncode == 0
-                except (OSError, subprocess.SubprocessError):
-                    pass
-            for cmd in (
-                ['ipconfig', '/flushdns'],
-                ['netsh', 'int', 'tcp', 'set', 'global', 'autotuninglevel=normal'],
-                ['netsh', 'int', 'tcp', 'set', 'global', 'timestamps=disabled'],
-            ):
-                try:
-                    subprocess.run(cmd, capture_output=True, creationflags=flags, timeout=3)
-                except (OSError, subprocess.SubprocessError):
-                    pass
+            applied = win_apply_windows_dns(dns1=dns1, dns2=dns2)
             if applied:
                 msg = tr('DNS and network settings applied.')
                 self._append_log(msg)
@@ -2117,6 +2339,173 @@ class MawjaAPI:
                 msg = tr("Windows didn't accept the DNS change. Run the app as administrator, or set the DNS in your network adapter settings.")
                 self._append_log(msg)
                 self._toast(msg, level='warn')
+
+        self._spawn(_task)
+        return _ok({'started': True})
+
+    # ------------------------------------------------------------------ P1/P2 Pro features
+
+    def run_antenna_benchmark(self, profile='balanced'):
+        """Symmetric A/B antenna benchmark (DL + UL + Loaded Ping + 5G RSRP/SINR)."""
+        if not self._active_engine:
+            return _err(tr('Connect to the router first.'))
+        modes = ['internal', 'external'] if self._active_engine == 'tplink' else ['auto', 'internal', 'external']
+
+        def _work():
+            self._append_log('Starting Antenna A/B Auto-Benchmark...')
+            rows = []
+            for idx, m in enumerate(modes, 1):
+                self._emit('task_status', {'busy': True, 'label': f'Antenna: {m} ({idx}/{len(modes)})',
+                                           'progress': round(idx / len(modes), 2)})
+                try:
+                    with self._api_lock:
+                        if self._active_engine == 'tplink':
+                            self._tplink_client.set_antenna_mode(m)
+                        elif self._active_engine == 'huawei':
+                            self._huawei_client.set_antenna_mode(m)
+                    time.sleep(3.5)
+                    sig = self._read_unified_signal()
+                    idle_p, idle_j = self._measure_ping('1.1.1.1', count=3)
+                    dl_res = measure_download_mbps(duration_sec=5.5, stop_check=lambda: self._closed)
+                    ul_res = measure_upload_mbps(duration_sec=3.5, stop_check=lambda: self._closed)
+                    score = compute_composite_score(dl_res['dl_mbps'], ul_res['ul_mbps'], idle_p, idle_j, 0.0, profile=profile)
+                    rows.append({
+                        'mode': m,
+                        'dl_mbps': dl_res['dl_mbps'],
+                        'ul_mbps': ul_res['ul_mbps'],
+                        'ping_ms': idle_p,
+                        'rsrp_5g': sig.get('rsrp_5g', '--'),
+                        'sinr_5g': sig.get('sinr_5g', '--'),
+                        'score': score,
+                    })
+                    self._emit('antenna_bench', {'rows': list(rows), 'done': False})
+                except Exception as exc:
+                    self._append_log(f'   Antenna {m} skipped: {exc}')
+
+            if rows:
+                rows.sort(key=lambda r: r['score'], reverse=True)
+                self._emit('antenna_bench', {'rows': rows, 'done': True})
+                best = rows[0]
+                self._toast(f"Best antenna: {best['mode']} (DL {best['dl_mbps']} / UL {best['ul_mbps']} Mbps)", level='success')
+
+        return self._start_exclusive_task('Benchmarking antennas...', _work)
+
+    def detect_nat_cgnat(self):
+        """Run pure-UDP multi-server STUN probe to detect Symmetric ISP CGNAT vs Cone NAT."""
+        def _task():
+            res = detect_stun_nat()
+            self._emit('nat_cgnat', res)
+            self._append_log(f"[STUN NAT] {res.get('nat_type')} | IP: {res.get('public_ip_masked')} | Ports: {res.get('ports')}")
+
+        self._spawn(_task)
+        return _ok({'started': True})
+
+    def get_fullcone_nat(self):
+        if self._active_engine != 'tplink' or self._tplink_client is None:
+            return _err('Full-Cone NAT toggle is supported on TP-Link NX200/NX600 routers.')
+        try:
+            with self._api_lock:
+                data = self._tplink_client.get_fullcone_nat()
+            return _ok(data)
+        except Exception as e:
+            return _err(str(e))
+
+    def set_fullcone_nat(self, enable=True):
+        if self._active_engine != 'tplink' or self._tplink_client is None:
+            return _err('Full-Cone NAT toggle is supported on TP-Link NX200/NX600 routers.')
+        try:
+            with self._api_lock:
+                data = self._tplink_client.set_fullcone_nat(bool(enable))
+            state_lbl = 'enabled' if data.get('enabled') else 'disabled'
+            self._append_log(f'[TP-Link] Full-Cone NAT {state_lbl}.')
+            self._toast(f'Full-Cone NAT {state_lbl}.', level='success')
+            return _ok(data)
+        except Exception as e:
+            self._append_log(tr('Error: {error}', error=e))
+            return _err(str(e))
+
+    def run_dns_benchmark(self):
+        def _task():
+            rows = run_dns_benchmark(router_ip=self._active_ip or '192.168.1.1')
+            self._emit('dns_bench', {'rows': rows})
+            if rows and rows[0].get('avg_ms') is not None:
+                self._append_log(f"[DNS Bench] Fastest: {rows[0]['name']} ({rows[0]['ip']}) -> {rows[0]['avg_ms']}ms")
+
+        self._spawn(_task)
+        return _ok({'started': True})
+
+    def run_ipv4_vs_ipv6(self):
+        def _work():
+            res = run_ipv4_vs_ipv6_check()
+            self._emit('ipv4_ipv6', res)
+            self._append_log(
+                f"[IPv4 vs IPv6] Colo={res['colo']} | v4={res['ipv4_mbps']}Mbps ({res['ipv4_ping_ms']}ms) | "
+                f"v6={res['ipv6_mbps']}Mbps ({res['ipv6_ping_ms']}ms)"
+            )
+
+        return self._start_exclusive_task('Checking IPv4 vs IPv6...', _work)
+
+    def run_mtu_probe(self, host='1.1.1.1'):
+        def _task():
+            res = probe_path_mtu(host=host)
+            self._emit('mtu_probe', res)
+            self._append_log(f"[MTU Probe] Effective Path MTU to {res['host']}: {res['mtu'] or 'Unknown'}")
+
+        self._spawn(_task)
+        return _ok({'started': True})
+
+    def get_wifi_5ghz_health(self):
+        if self._active_engine != 'tplink' or self._tplink_client is None:
+            return _err('5 GHz Wi-Fi health is supported on TP-Link NX200/NX600 routers.')
+
+        def _task():
+            try:
+                with self._api_lock:
+                    data = self._tplink_client.get_wifi_5ghz_health()
+                self._emit('wifi_5ghz', data)
+            except Exception as e:
+                self._append_log(tr('Error: {error}', error=e))
+
+        self._spawn(_task)
+        return _ok({'started': True})
+
+    def set_wifi_5ghz_settings(self, ofdma=None, bandwidth=None, channel=None):
+        if self._active_engine != 'tplink' or self._tplink_client is None:
+            return _err('5 GHz Wi-Fi settings are supported on TP-Link NX200/NX600 routers.')
+
+        def _task():
+            try:
+                with self._api_lock:
+                    data = self._tplink_client.set_wifi_5ghz_settings(ofdma=ofdma, bandwidth=bandwidth, channel=channel)
+                self._emit('wifi_5ghz', data)
+                self._toast('5 GHz Wi-Fi settings updated.', level='success')
+            except Exception as e:
+                self._append_log(tr('Error: {error}', error=e))
+                self._toast(str(e), level='error')
+
+        self._spawn(_task)
+        return _ok({'started': True})
+
+    def set_pro_ssh_enabled(self, enabled):
+        flag = bool(enabled)
+        self._pro_ssh_enabled = flag
+        self._settings['pro_ssh_enabled'] = flag
+        save_settings(self._settings)
+        return _ok({'pro_ssh_enabled': flag})
+
+    def run_ssh_hardware_health(self, host='', username='admin', password='', port=22):
+        if not self._pro_ssh_enabled:
+            return _err('Enable Pro Mode (Read-Only LAN SSH) first.')
+        target_host = str(host or self._active_ip or '').strip()
+
+        def _task():
+            try:
+                data = read_ssh_hardware_health(target_host, username=username, password=password, port=port)
+                self._emit('ssh_health', data)
+                self._append_log(f"[SSH Health] MaxTemp={data.get('max_c')}°C | CPU={data.get('cpu_pct')}% | {data.get('verdict')}")
+            except Exception as e:
+                self._emit('ssh_health', {'error': str(e)})
+                self._append_log(f'[SSH Health] {e}')
 
         self._spawn(_task)
         return _ok({'started': True})
@@ -2341,7 +2730,20 @@ class MawjaAPI:
                     f"RSRP: {s['rsrp_str']} | SINR: {s['sinr_str']} | RSRQ: {s['rsrq_str']} | Ping: {ping_ms}ms",
                     '─' * 48,
                 ]
-                if mode_type == 'slow_speed' or (rq4 != -999 and rq4 <= -13) or (sn4 != -999 and sn4 <= 3):
+                iqos_active = False
+                if self._active_engine == 'tplink' and self._tplink_client is not None:
+                    try:
+                        with self._api_lock:
+                            iqos_info = self._tplink_client.get_iqos_status() or {}
+                        iqos_active = bool(iqos_info.get('enabled'))
+                    except Exception:
+                        iqos_active = False
+
+                if iqos_active:
+                    lines.append('DEV2_IQOS is enabled on this TP-Link router: internal QoS limits upload throughput and raises loaded ping vs kernel fq_codel + HWNAT.')
+                    lines.append('Suggested fix: disable DEV2_IQOS (enable=0) for full upload & HWNAT acceleration.')
+                    self._advisor_action = ('disable_iqos', '')
+                elif mode_type == 'slow_speed' or (rq4 != -999 and rq4 <= -13) or (sn4 != -999 and sn4 <= 3):
                     lines.append(tr("Diagnosis: the cell you're on is crowded, which is why speed is low even though the signal is strong."))
                     lines.append(tr('Suggested fix: switch to the high-speed 3-band preset and reconnect to the tower.'))
                     self._advisor_action = ('lock_preset', '8000000005')
@@ -2376,9 +2778,14 @@ class MawjaAPI:
 
         def _work():
             self._append_log(tr('Applying the suggested settings...'))
-            self._apply_band_raw(hex_target, '00', silent=False, allow_reattach=True)
-            if action == 'gaming_stabilize':
-                self._ping_guard = True
+            if action == 'disable_iqos' and self._active_engine == 'tplink' and self._tplink_client is not None:
+                with self._api_lock:
+                    self._tplink_client.disable_iqos()
+            else:
+                nr_list = self._resolve_nr_bands_for_preset(hex_target, '00')
+                self._apply_band_with_safe_lock(hex_target, '00', nr_list, silent=False, allow_reattach=True)
+                if action == 'gaming_stabilize':
+                    self._ping_guard = True
             time.sleep(2.5)
             self._trigger_ca_burst()
             sig = self._read_unified_signal()

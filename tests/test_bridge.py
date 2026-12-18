@@ -50,7 +50,8 @@ class MawjaBridgeTests(unittest.TestCase):
         decoded = json.loads(encoded)
         data = decoded['data']
         self.assertEqual(data['app_name'], 'Mawja')
-        self.assertEqual(data['version'], '6.1.0')
+        self.assertEqual(data['version'], '6.2.0')
+        self.assertIn('TP-Link Archer NX200 v2.0 (5G)', data['models'])
         self.assertEqual(data['language'], 'en')
         self.assertEqual(data['dir'], 'ltr')
         self.assertFalse(data['settings']['telemetry_enabled'])
@@ -291,6 +292,60 @@ class MawjaBridgeTests(unittest.TestCase):
                 api.set_language('ar')
                 self.assertTrue(any('__mawjaDispatch("connection"' in ev for ev in events))
                 api.set_language('en')
+
+    def test_apply_band_preset_preserves_nr_bands_on_tplink(self):
+        api, _ = self._make_api({})
+        fake_tp = mock.MagicMock()
+        fake_tp.get_band_search_info.return_value = {'sel_5g': ['77', '78'], 'avail_5g': ['77']}
+        fake_tp.wait_for_attach.return_value = {'connected': True, 'connect_status': '4', 'nr_attached': True}
+        fake_tp.get_signal.return_value = {'band': 'B3 + n77 + n78', 'primary_b': '3', 'rsrp_4g': '-85dBm', 'rsrp_5g': '-79dBm'}
+        api._active_engine = 'tplink'
+        api._tplink_client = fake_tp
+
+        with mock.patch.object(bridge.time, 'sleep', return_value=None), \
+                mock.patch.object(api, '_trigger_ca_burst', return_value=None), \
+                mock.patch.object(api, '_flush_windows_dns', return_value=None):
+            res = api.apply_band_preset('4', '00', preset_label='B3 + n77 + n78')
+            self.assertTrue(res['ok'])
+            fake_tp.apply_band.assert_called_with('4', '00', [77, 78])
+
+            # Generic LTE preset under 5G/4G must also preserve active NR bands, never []
+            fake_tp.apply_band.reset_mock()
+            res2 = api.apply_band_preset('5', '00')
+            self.assertTrue(res2['ok'])
+            args2 = fake_tp.apply_band.call_args[0]
+            self.assertEqual(args2[0], '5')
+            self.assertTrue(len(args2[2]) >= 1)
+
+    def test_iqos_advisor_warning_and_pro_ssh_gate(self):
+        api, events = self._make_api({})
+        fake_tp = mock.MagicMock()
+        fake_tp.get_signal.return_value = {'band': 'B3 + n77', 'primary_b': '3', 'rsrp_4g': '-85dBm', 'sinr_4g': '18dB', 'rsrq_4g': '-8dB'}
+        fake_tp.get_iqos_status.return_value = {'supported': True, 'enabled': True}
+        api._active_engine = 'tplink'
+        api._tplink_client = fake_tp
+
+        with mock.patch.object(api, '_measure_ping', return_value=(22.0, 2.0)):
+            api.run_smart_assistant('auto_diagnose')
+        self.assertEqual(api._advisor_action, ('disable_iqos', ''))
+        self.assertTrue(any('DEV2_IQOS' in ev for ev in events))
+
+        # Pro SSH health must remain gated until user opts in
+        api._pro_ssh_enabled = False
+        self.assertFalse(api.run_ssh_hardware_health('192.168.1.1')['ok'])
+
+    def test_uninitialized_read_signal_and_disconnect_clears_advisor_action(self):
+        api, _ = self._make_api({})
+        with self.assertRaises(RuntimeError):
+            api._read_unified_signal()
+
+        api._active_engine = 'tplink'
+        api._tplink_client = mock.MagicMock()
+        api._advisor_action = ('disable_iqos', '')
+        res = api.disconnect()
+        self.assertTrue(res['ok'])
+        self.assertIsNone(api._advisor_action)
+        self.assertIsNone(api._active_engine)
 
 
 if __name__ == '__main__':

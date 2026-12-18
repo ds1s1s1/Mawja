@@ -989,5 +989,273 @@ class LiveNX600RegressionFixesTests(unittest.TestCase):
         self.assertIsNot(orig_thread, SyncThread)
 
 
+class TPLinkV620FeaturesTests(unittest.TestCase):
+    def _controller_with_handler(self, handler):
+        logs = []
+        router = FakeEXRouter('https://192.168.1.1', 'pw', handler=handler)
+        ctrl = tp.TPLinkController('192.168.1.1', 'pw', log_callback=logs.append, logout_cooldown=0)
+        ctrl._router = router
+        return ctrl, router, logs
+
+    def test_9804_error_code_mapped_and_raised(self):
+        self.assertEqual(tp.ACT_ERROR_CODES['9804'], 'CMM_OBJECT_NOT_SUPPORTED')
+
+        def handler(acts):
+            return '{"errorcode":9804}', [{}]
+
+        ctrl, _, _ = self._controller_with_handler(handler)
+        with self.assertRaises(tp.TPLinkActError) as ctx:
+            ctrl._with_session(
+                lambda r: ctrl._exec_act(r, FakeActItem.GET, 'DEV2_UNKNOWN_OBJ', tp.PSTACK, [], require_data=True)
+            )
+        self.assertEqual(ctx.exception.code, '9804')
+        self.assertIn('CMM_OBJECT_NOT_SUPPORTED', str(ctx.exception))
+
+    def test_get_device_info_reads_pstack_and_omits_sensitive_fields(self):
+        def handler(acts):
+            act = acts[0]
+            self.assertEqual(act.oid, 'DEV2_DEV_INFO')
+            self.assertEqual(act.stack, tp.PSTACK)
+            return '{"errorcode":0}', [{
+                'modelName': 'Archer NX200',
+                'hardwareVersion': 'Archer NX200 v2.0 00000000',
+                'softwareVersion': '1.3.0 3.0.0 v60e0.0',
+                'LTE_SoftwareVersion': '01.002.03',
+                'X_TP_ProductID': '0x001234',
+                'serialNumber': 'SECRET_SERIAL_123',
+                'macAddress': 'AA:BB:CC:DD:EE:FF',
+            }]
+
+        ctrl, _, logs = self._controller_with_handler(handler)
+        info = ctrl.get_device_info()
+        self.assertEqual(info['model_name'], 'Archer NX200')
+        self.assertEqual(info['hardware_version'], 'Archer NX200 v2.0 00000000')
+        self.assertEqual(info['software_version'], '1.3.0 3.0.0 v60e0.0')
+        self.assertEqual(info['lte_software_version'], '01.002.03')
+        self.assertEqual(info['product_id'], '0x001234')
+        self.assertNotIn('serialNumber', info)
+        self.assertNotIn('macAddress', info)
+        self.assertFalse(any('SECRET_SERIAL_123' in line for line in logs))
+        self.assertFalse(any('AA:BB:CC:DD:EE:FF' in line for line in logs))
+
+    def test_reattach_wan_fw130_connect_status_4_and_1(self):
+        # FW 1.3.0: connectStatus='4' is connected, '1' is disconnected (must not be treated as connected)
+        link_states = iter(['4', '1', '1', '4'])
+        writes = []
+
+        def handler(acts):
+            act = acts[0]
+            if act.type == FakeActItem.SET and act.oid == 'DEV2_LTE_WAN_CFG':
+                writes.append(json.loads('{' + ','.join(act.attrs) + '}'))
+                return '{"errorcode":0}', [None]
+            if act.type == FakeActItem.GET and act.oid == 'DEV2_LTE_LINK_CFG':
+                return '{"errorcode":0}', [{'connectStatus': next(link_states, '4')}]
+            return '{"errorcode":0}', [{}]
+
+        ctrl, _, _ = self._controller_with_handler(handler)
+        ok = ctrl.reattach_wan(drop_timeout=1.0, reconnect_timeout=1.0, poll_interval=0)
+        self.assertTrue(ok)
+        self.assertEqual(writes, [
+            {'dataSwitchStatusBackup': '0', 'profileAction': '0'},
+            {'dataSwitchStatusBackup': '1', 'profileAction': '0'},
+        ])
+
+        # If router stays stuck at '1' (disconnected), reattach_wan must return False
+        def stuck_handler(acts):
+            act = acts[0]
+            if act.type == FakeActItem.SET:
+                return '{"errorcode":0}', [None]
+            if act.oid == 'DEV2_LTE_LINK_CFG':
+                return '{"errorcode":0}', [{'connectStatus': '1'}]
+            return '{"errorcode":0}', [{}]
+
+        ctrl2, _, _ = self._controller_with_handler(stuck_handler)
+        self.assertFalse(ctrl2.reattach_wan(drop_timeout=0.0, reconnect_timeout=0.0, poll_interval=0))
+
+    def test_wait_for_attach_require_nr(self):
+        polls = iter([
+            ('1', []),
+            ('4', [{'networkType': '7', 'cellConnectionStatus': '1', 'band': '3', 'PCI': '110', 'RSRP': '-88'}]),
+            ('4', [
+                {'networkType': '7', 'cellConnectionStatus': '1', 'band': '3', 'PCI': '110', 'RSRP': '-88'},
+                {'networkType': '8', 'cellConnectionStatus': '1', 'band': '77', 'PCI': '512', 'SSRSRP': '-80'},
+            ]),
+        ])
+        current = [None]
+
+        def handler(acts):
+            act = acts[0]
+            if act.oid == 'DEV2_LTE_LINK_CFG':
+                current[0] = next(polls)
+                return '{"errorcode":0}', [{'connectStatus': current[0][0]}]
+            if act.oid == 'DEV2_LTE_SERVING_CELL_INFO':
+                return '{"errorcode":0}', [current[0][1]]
+            return '{"errorcode":0}', [{}]
+
+        ctrl, _, _ = self._controller_with_handler(handler)
+        res = ctrl.wait_for_attach(require_nr=True, timeout=5.0, poll_interval=0)
+        self.assertTrue(res['connected'])
+        self.assertEqual(res['connect_status'], '4')
+        self.assertTrue(res['nr_attached'])
+
+    def test_scan_native_bands_survives_read_timeout_and_restores_socket_timeout(self):
+        import requests
+
+        polls = iter([
+            requests.exceptions.ReadTimeout('read timed out'),
+            {'status': '2', 'failCode': '0', 'bandList': 'N77,STC,42001,1;N78,STC,42001,1'},
+        ])
+
+        def handler(acts):
+            act = acts[0]
+            if act.type == FakeActItem.SET:
+                return '{"errorcode":0}', [None]
+            nxt = next(polls)
+            if isinstance(nxt, Exception):
+                raise nxt
+            return '{"errorcode":0}', [nxt]
+
+        ctrl, router, _ = self._controller_with_handler(handler)
+        router.timeout = 12.0
+        router.req = SimpleNamespace(timeout=12.0)
+
+        res = ctrl.scan_native_bands(target='5g', poll_interval=0, initial_delay=0, max_attempts=5, request_timeout=28.0)
+        self.assertEqual(res['status'], 'SUCC')
+        self.assertEqual([b['band'] for b in res['bands']], ['N77', 'N78'])
+        # Session must remain intact and original socket timeouts must be restored in finally
+        self.assertIs(ctrl._router, router)
+        self.assertEqual(router.timeout, 12.0)
+        self.assertEqual(router.req.timeout, 12.0)
+
+    def test_fullcone_nat_read_write_and_readback(self):
+        state = {'nat': '0', 'wan': '0'}
+
+        def handler(acts):
+            act = acts[0]
+            if act.oid == 'DEV2_NAT_INTFSET':
+                if act.type == FakeActItem.SET:
+                    state['nat'] = json.loads('{' + ','.join(act.attrs) + '}')['X_TP_FullconeNATEnabled']
+                    return '{"errorcode":0}', [None]
+                return '{"errorcode":0}', [[{'__stack': '1,0,0,0,0,0', 'interface': 'WAN_LTE', 'X_TP_FullconeNATEnabled': state['nat']}]]
+            if act.oid == 'DEV2_ADT_WAN':
+                if act.type == FakeActItem.SET:
+                    state['wan'] = json.loads('{' + ','.join(act.attrs) + '}')['fullconeNATEnabled']
+                    return '{"errorcode":0}', [None]
+                return '{"errorcode":0}', [[{'__stack': '1,0,0,0,0,0', 'connStatusV4': 'Connected', 'fullconeNATEnabled': state['wan']}]]
+            return '{"errorcode":0}', [{}]
+
+        ctrl, _, _ = self._controller_with_handler(handler)
+        before = ctrl.get_fullcone_nat()
+        self.assertTrue(before['supported'])
+        self.assertFalse(before['enabled'])
+
+        res = ctrl.set_fullcone_nat(True)
+        self.assertTrue(res['enabled'])
+        self.assertEqual(state, {'nat': '1', 'wan': '1'})
+
+    def test_iqos_status_and_full_attribute_disable(self):
+        iqos_obj = {
+            '__stack': '0,0,0,0,0,0',
+            'enable': '1',
+            'upBand': '100000',
+            'downBand': '500000',
+            'ruleList': '',
+            'highPrior': '60',
+            'midPrior': '30',
+            'lowPrior': '10',
+            'upTotalBW': '100000',
+        }
+        sent_payloads = []
+
+        def handler(acts):
+            act = acts[0]
+            self.assertEqual(act.oid, 'DEV2_IQOS')
+            self.assertEqual(act.stack, tp.PSTACK)
+            if act.type == FakeActItem.SET:
+                data = json.loads('{' + ','.join(act.attrs) + '}')
+                sent_payloads.append(data)
+                iqos_obj.update(data)
+                return '{"errorcode":0}', [None]
+            return '{"errorcode":0}', [dict(iqos_obj)]
+
+        ctrl, _, _ = self._controller_with_handler(handler)
+        st = ctrl.get_iqos_status()
+        self.assertTrue(st['supported'])
+        self.assertTrue(st['enabled'])
+
+        out = ctrl.disable_iqos()
+        self.assertFalse(out['enabled'])
+        self.assertEqual(len(sent_payloads), 1)
+        sent = sent_payloads[0]
+        for key in ('enable', 'upBand', 'downBand', 'ruleList', 'highPrior', 'midPrior', 'lowPrior'):
+            self.assertIn(key, sent)
+        self.assertNotIn('__stack', sent)
+        self.assertEqual(sent['enable'], '0')
+
+    def test_wifi_5ghz_health_masks_mac_flags_weak_and_updates_settings(self):
+        radio_5g = {
+            '__stack': '2,0,0,0,0,0',
+            'operatingFrequencyBand': '5GHz',
+            'channel': '44',
+            'autoChannelEnable': '0',
+            'operatingChannelBandwidth': '80MHz',
+            'transmitPower': '100',
+        }
+        ap_5g = {
+            '__stack': '2,1,0,0,0,0',
+            'OFDMAEnable': '0',
+            'MUMIMOEnable': '1',
+            'TWTEnable': '0',
+            'BSSColorEnable': '1',
+            'X_TP_TxBFEnable': '1',
+        }
+        assocs = [
+            {
+                'X_TP_HostName': 'Quest3S',
+                'MACAddress': 'AA:BB:CC:DD:EE:FF',
+                'signalStrength': '-77',
+                'lastDataDownlinkRate': '144000',
+                'lastDataUplinkRate': '1000',
+            },
+            {
+                'X_TP_HostName': 'Desktop',
+                'MACAddress': '11:22:33:44:55:66',
+                'signalStrength': '-54',
+                'lastDataDownlinkRate': '1201000',
+                'lastDataUplinkRate': '960000',
+            },
+        ]
+
+        def handler(acts):
+            act = acts[0]
+            if act.oid == 'DEV2_WIFI_RADIO':
+                if act.type == FakeActItem.SET:
+                    radio_5g.update(json.loads('{' + ','.join(act.attrs) + '}'))
+                    return '{"errorcode":0}', [None]
+                return '{"errorcode":0}', [[dict(radio_5g)]]
+            if act.oid == 'DEV2_WIFI_AP':
+                if act.type == FakeActItem.SET:
+                    ap_5g.update(json.loads('{' + ','.join(act.attrs) + '}'))
+                    return '{"errorcode":0}', [None]
+                return '{"errorcode":0}', [[dict(ap_5g)]]
+            if act.oid == 'DEV2_WIFI_ASSOC_DEV':
+                return '{"errorcode":0}', [assocs]
+            return '{"errorcode":0}', [{}]
+
+        ctrl, _, _ = self._controller_with_handler(handler)
+        health = ctrl.get_wifi_5ghz_health()
+        self.assertTrue(health['supported'])
+        self.assertEqual(health['weak_count'], 1)
+        self.assertEqual(health['clients'][0]['mac_masked'], 'AA:BB:**:**:EE:FF')
+        self.assertTrue(health['clients'][0]['weak_signal'])
+        self.assertFalse(health['clients'][1]['weak_signal'])
+        self.assertEqual(health['clients'][1]['dl_phy_mbps'], 1201.0)
+
+        updated = ctrl.set_wifi_5ghz_settings(ofdma=True, bandwidth='80MHz', channel='44')
+        self.assertTrue(updated['ofdma'])
+        self.assertEqual(updated['bandwidth'], '80MHz')
+        self.assertEqual(updated['channel'], '44')
+
+
 if __name__ == '__main__':
     unittest.main()

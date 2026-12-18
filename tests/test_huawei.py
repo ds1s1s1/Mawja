@@ -409,6 +409,57 @@ class HuaweiTelemetryAndBandTests(unittest.TestCase):
         })])
         self.assertEqual(ctrl.locked_summary, 'B1 + B3 + B28')
 
+    def test_post_net_mode_minus_1_does_not_poison_get_or_subsequent_apply_band(self):
+        state = dict(H155_NET_MODE)
+        logs = []
+
+        def get_handler(ep):
+            if ep == 'user/state-login':
+                return {'State': '0'}
+            if ep == 'net/net-feature-switch':
+                return {'net_mode_enable': '0', 'lteband_switch': '0', 'imei': 'SECRET_IMEI'}
+            if ep == 'net/net-mode':
+                return dict(state)
+            return {}
+
+        def post_handler(ep, data):
+            if ep == 'net/net-mode':
+                if data.get('LTEBand') == '8000080005':
+                    raise FakeHiLinkError('-1: unsupported', -1)
+                state.update(data)
+                return 'OK'
+            raise AssertionError(f'Unexpected POST to {ep}')
+
+        ctrl = hw.HuaweiController(
+            '192.168.8.1', 'pw',
+            model_type='brovi_new',
+            auto_hex='7a0080800d5',
+            log_callback=logs.append,
+            connection_factory=lambda u, **kw: FakeConnection(
+                u, get_handler=get_handler, post_handler=post_handler, **kw
+            ),
+            client_factory=FakeClient,
+        )
+        ctrl.connect()
+
+        with self.assertRaises(hw.HuaweiUnsupportedError) as ctx:
+            ctrl.apply_band('8000080005', '00', nr_bands_list=[40, 77])
+        self.assertEqual(ctx.exception.code, '-1')
+
+        # GET net/net-mode capability must stay healthy ('A'), never poisoned to 'F'
+        self.assertEqual(ctrl.get_capability('net/net-mode'), 'A')
+
+        # Safe allowlisted diagnostic line logged without sensitive fields
+        diag_text = '\n'.join(logs)
+        self.assertIn('net_mode_enable', diag_text)
+        self.assertIn('8000080005', diag_text)
+        self.assertNotIn('SECRET_IMEI', diag_text)
+
+        # Follow-up read and valid mask write succeed immediately
+        self.assertEqual(ctrl.get_net_mode()['LTEBand'], '7A0080800D5')
+        ctrl.apply_band('5', '00')
+        self.assertEqual(ctrl.locked_summary, 'B1 + B3')
+
 
 class HuaweiControlsAndHonestGuardsTests(unittest.TestCase):
     def _make_controller(self, get_map, post_handler=None, switches=None, sms_list_fn=None):
