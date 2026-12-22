@@ -151,6 +151,7 @@ class ZTEController:
             'band': bands,
             'primary_b': pcell,
             'mode': _first(data, 'network_type') or '5G/4G',
+            'is_endc': _first(data, 'network_type') == 'ENDC',
             'cell_id': _first(data, 'cell_id') or '--',
             'pci': _first(data, 'lte_pci', 'nr5g_pci') or '--',
             'earfcn': _first(data, 'lte_earfcn', 'wan_active_channel', 'nr5g_action_channel') or '--',

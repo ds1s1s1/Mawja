@@ -88,7 +88,7 @@ class MonitoringMixin:
         except Exception as e:
             self._live_failures += 1
             if self._live_failures >= LOST_AFTER:
-                self._drop_link(tr('Lost the router ({error}). Reconnecting...', error=e))
+                self._drop_link(tr('Lost the router. {error} Reconnecting...', error=e))
             return self._live_interval
         self._live_failures = 0
         self._publish_signal(sig)

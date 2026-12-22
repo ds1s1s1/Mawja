@@ -72,16 +72,15 @@ export function TimeChart({ times, from, to, step, series, unit, zeroBased, form
 
   // A missing slot breaks the line: joining across it would hide the outage
   const path = (values: Array<number | null>) => {
-    let d = '';
-    let previous: number | null = null;
-    values.forEach((v, i) => {
-      if (v == null) return;
-      const joined = previous != null && times[i] - times[previous] <= step * 2.5;
-      d += `${joined ? 'L' : 'M'}${x(times[i]).toFixed(1)},${y(v).toFixed(1)}`;
-      if (!joined) d += 'h0.01'; // a lone reading still shows as a dot
-      previous = i;
+    let line = '';
+    let dots = ''; // readings with no neighbour on either side
+    const shown = times.flatMap((ts, i) => (values[i] == null ? [] : [{ ts, at: `${x(ts).toFixed(1)},${y(values[i]!).toFixed(1)}` }]));
+    const joins = (i: number) => i > 0 && i < shown.length && shown[i].ts - shown[i - 1].ts <= step * 2.5;
+    shown.forEach(({ at }, i) => {
+      line += `${joins(i) ? 'L' : 'M'}${at}`;
+      if (!joins(i) && !joins(i + 1)) dots += `M${at}h0.01`;
     });
-    return d;
+    return { line, dots };
   };
 
   const pick = (clientX: number, box: DOMRect) => {
@@ -132,9 +131,15 @@ export function TimeChart({ times, from, to, step, series, unit, zeroBased, form
             {formatTime(ts)}
           </text>
         ))}
-        {series.map((s) => (
-          <path key={s.label} d={path(s.values)} fill="none" stroke={s.color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-        ))}
+        {series.map((s) => {
+          const { line, dots } = path(s.values);
+          return (
+            <g key={s.label} fill="none" stroke={s.color} strokeLinecap="round" strokeLinejoin="round">
+              <path d={line} strokeWidth={2} />
+              <path d={dots} strokeWidth={6} />
+            </g>
+          );
+        })}
         {hoverX != null && (
           <line x1={hoverX} x2={hoverX} y1={pad.top} y2={height - pad.bottom} stroke="#64748B" strokeWidth={1} />
         )}

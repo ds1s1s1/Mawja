@@ -216,6 +216,35 @@ class FlowTests(unittest.TestCase):
         api.save_profile('Other', 'TP-Link Archer NX600 (5G)', '192.168.1.1', 'pw')
         self.assertEqual(storage.load_profiles()['Other']['sim_pin'], '')
 
+    def test_another_model_does_not_overwrite_the_selected_profile(self):
+        api = self.make()
+        api.save_profile('Home', 'Brovi H155-383 (5G)', '192.168.8.1', 'brovi-pw', sim_pin='1234', auto_pin=True)
+        model = 'TP-Link Archer NX600 (5G)'
+        with mock.patch.object(bridge, 'TPLinkController', side_effect=OSError('nobody home')):
+            api.connect(model, '192.168.1.1', 'pw', 'Home')
+        self.assertEqual(api._active_profile_name, 'Home')
+        with mock.patch.object(bridge, 'TPLinkController', return_value=self.router):
+            api.connect(model, '192.168.1.1', 'pw', 'Home')
+        saved = storage.load_profiles()
+        self.assertEqual((saved['Home']['password'], saved['Home']['sim_pin']), ('brovi-pw', '1234'))
+        self.assertEqual((api._active_profile_name, saved['TP-Link Archer NX600']['sim_pin']), ('TP-Link Archer NX600', ''))
+        self.assertEqual(self.got('profiles')[-1]['active_profile'], 'TP-Link Archer NX600')
+
+    def test_network_errors_are_readable(self):
+        import requests
+        request = requests.Request('GET', 'http://192.168.0.1/api?token=x').prepare()
+        text = tr('Error: {error}', error=requests.ConnectionError(('aborted', OSError('10054')), request=request))
+        self.assertIn('192.168.0.1', text)
+        self.assertNotIn('10054', text)
+        self.assertNotIn('token', text)
+        self.assertIn('own words', tr('Error: {error}', error=RuntimeError('own words')))
+
+    def test_closing_takes_the_mini_window_along(self):
+        api = self.make()
+        api._mini = mini = mock.Mock()
+        api._shutdown()
+        mini.destroy.assert_called_once()
+
     def test_auto_pin_never_spends_the_last_tries(self):
         api = self.make()
         api._active_engine = 'huawei'

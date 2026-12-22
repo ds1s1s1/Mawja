@@ -10,7 +10,7 @@ import requests
 
 from . import __version__, desktop
 from .constants import APP_NAME, REPO_URL, ROUTER_MODELS
-from .i18n import tr
+from .i18n import error_text, tr
 from .monitoring import _done, _failed
 
 DESKTOP_OPTIONS = ('notify', 'tray', 'close_to_tray', 'start_with_windows', 'auto_connect', 'check_updates')
@@ -163,7 +163,7 @@ class ExtrasMixin:
                 r.raise_for_status()
                 latest = str(r.json().get('tag_name') or '')
             except (requests.RequestException, ValueError) as e:
-                self._emit('update', {'error': str(e)})
+                self._emit('update', {'error': error_text(e)})
                 return
             self._emit('update', {'latest': latest.lstrip('v'), 'newer': version_tuple(latest) > version_tuple(__version__),
                                   'url': f'{REPO_URL}/releases/latest'})

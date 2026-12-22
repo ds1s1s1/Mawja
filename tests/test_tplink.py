@@ -1003,7 +1003,7 @@ class LiveNX600RegressionFixesTests(unittest.TestCase):
 
         self.assertEqual(len(created_threads), 1)
         self.assertFalse(stub.is_running_task)
-        self.assertTrue(any('socket dropped' in m for m in stub.logs))
+        self.assertTrue(any('not answering' in m for m in stub.logs))
         self.assertIsNot(orig_thread, SyncThread)
 
 

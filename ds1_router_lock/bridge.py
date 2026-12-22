@@ -29,7 +29,7 @@ from .constants import (
     ISSUES_URL, NETWORK_MODES, PING_SERVERS, RADAR_SCAN_BANDS, REPO_URL, ROUTER_MODELS,
 )
 from .extras import ExtrasMixin
-from .i18n import LANGUAGES, get_language, set_language, system_language, tr, tr_noop
+from .i18n import LANGUAGES, error_text, get_language, set_language, system_language, tr, tr_noop
 from .locales import TRANSLATIONS
 from .monitoring import LIVE_INTERVALS, MonitoringMixin
 from .routers.huawei import HuaweiController, decode_lte_band_mask
@@ -456,7 +456,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             self._toast(tr('Stopped.'), level='warn')
         except Exception as e:
             self._append_log(tr('Error: {error}', error=e))
-            self._toast(str(e), level='error')
+            self._toast(error_text(e), level='error')
             self._report_exception(e)
         finally:
             self._release_task()
@@ -587,7 +587,10 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             if self._closed:
                 return
             self._closed = True
+            mini = self._mini
             self._window = self._mini = None
+        if mini is not None:
+            mini.destroy()  # the process lives as long as any window does
         self._cancel.set()
         self._stop_event.set()
         self._alignment_active = False
@@ -1033,7 +1036,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             webbrowser.open(target)
             return _ok({'opened': True})
         except Exception as e:
-            return _err(str(e))
+            return _err(error_text(e))
 
     def clear_logs(self):
         with self._logs_lock:
@@ -1060,8 +1063,8 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 return _err(tr('Stop the running task first.'))
             self._connecting = True
 
-        if profile_name:
-            self._active_profile_name = str(profile_name).strip()
+        previous_name = self._active_profile_name
+        self._active_profile_name = self._profile_for(str(profile_name or '').strip() or previous_name, model_name)
         self._active_model = model_name
         self._active_ip = clean_ip or profile['default_ip']
         self._saved_pwd = clean_pwd
@@ -1083,9 +1086,11 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 self._want_link = False
                 self._active_engine = None
                 self._close_active_sessions()
+                if self._active_profile_name not in self._profiles:
+                    self._active_profile_name = previous_name
                 self._append_log(tr('Connection error: {error}', error=e))
                 self._emit('connection', self._connection_snapshot('failed'))
-                self._toast(str(e), level='error')
+                self._toast(error_text(e), level='error')
                 self._report_exception(e)
             finally:
                 self._connecting = False
@@ -1143,7 +1148,17 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         self._auto_unlock_pin_if_needed()
         self._publish_signal(self._build_unified_signal(first, first.get('locked_hex')))
 
+    def _profile_for(self, name, model):
+        """The profile to save this router in. Another model gets its own, so it cannot overwrite a saved password or PIN."""
+        base = model.split(' (')[0]
+        number = 1
+        while self._profiles.get(name, {}).get('model', model) not in ('', model):
+            name = base if number == 1 else f'{base} {number}'
+            number += 1
+        return name
+
     def _autosave_profile(self):
+        is_new = self._active_profile_name not in self._profiles
         self._profiles[self._active_profile_name or 'TP-Link NX600'] = {
             'model': self._active_model or '',
             'ip': self._active_ip,
@@ -1152,6 +1167,9 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             'auto_pin': self._auto_pin,
         }
         self._save_profiles()
+        if is_new:
+            self._emit('profiles', {'profiles': {k: dict(v) for k, v in self._profiles.items()},
+                                    'active_profile': self._active_profile_name})
 
     def disconnect(self):
         if self._is_running_task:
@@ -1182,7 +1200,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 self._client.reboot()
         except Exception as e:
             self._append_log(tr('Error: {error}', error=e))
-            self._toast(str(e), level='error')
+            self._toast(error_text(e), level='error')
             return
         self._toast(tr('Reboot command sent.'), level='warn')
         # It needs about a minute to answer again
@@ -1320,7 +1338,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             try:
                 result_box['sig'] = self._refresh_now()
             except Exception as e:
-                result_box['err'] = str(e)
+                result_box['err'] = error_text(e)
                 self._append_log(tr('Could not read the signal: {error}', error=e))
 
         self._spawn(_task)
@@ -1763,7 +1781,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 box['data'] = data
                 self._emit('neighbors', data)
             except Exception as e:
-                box['err'] = str(e)
+                box['err'] = error_text(e)
                 self._append_log(tr('Error: {error}', error=e))
 
         self._spawn(_task)
@@ -2292,7 +2310,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 self._toast(msg, level='info')
             except Exception as e:
                 self._append_log(tr('Error: {error}', error=e))
-                self._toast(str(e), level='error')
+                self._toast(error_text(e), level='error')
 
         self._spawn(_task)
         return _ok({'started': True})
@@ -2386,7 +2404,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 data = self._tplink_client.get_fullcone_nat()
             return _ok(data)
         except Exception as e:
-            return _err(str(e))
+            return _err(error_text(e))
 
     def set_fullcone_nat(self, enable=True):
         if self._active_engine != 'tplink' or self._tplink_client is None:
@@ -2400,7 +2418,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             return _ok(data)
         except Exception as e:
             self._append_log(tr('Error: {error}', error=e))
-            return _err(str(e))
+            return _err(error_text(e))
 
     def run_dns_benchmark(self):
         def _task():
@@ -2459,7 +2477,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 self._toast(tr('5 GHz Wi-Fi settings saved.'), level='success')
             except Exception as e:
                 self._append_log(tr('Error: {error}', error=e))
-                self._toast(str(e), level='error')
+                self._toast(error_text(e), level='error')
 
         self._spawn(_task)
         return _ok({'started': True})
@@ -2482,7 +2500,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 self._emit('ssh_health', data)
                 self._append_log(f"[SSH Health] MaxTemp={data.get('max_c')}°C | CPU={data.get('cpu_pct')}% | {data.get('verdict')}")
             except Exception as e:
-                self._emit('ssh_health', {'error': str(e)})
+                self._emit('ssh_health', {'error': error_text(e)})
                 self._append_log(f'[SSH Health] {e}')
 
         self._spawn(_task)
@@ -2522,7 +2540,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 return
             reason = tr('PIN rejected. Check the code and how many tries are left.')
         except Exception as e:
-            reason = str(e)
+            reason = error_text(e)
         # Do not spend another try on the next reconnect
         self._auto_pin = False
         self._autosave_profile()
@@ -2600,7 +2618,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 self.refresh_signal()
             except Exception as e:
                 self._append_log(tr('PIN error: {error}', error=e))
-                self._toast(str(e), level='error')
+                self._toast(error_text(e), level='error')
 
         self._spawn(_task)
         return _ok({'started': True})
@@ -2636,7 +2654,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 self.refresh_signal()
             except Exception as e:
                 self._append_log(tr('PUK error: {error}', error=e))
-                self._toast(str(e), level='error')
+                self._toast(error_text(e), level='error')
 
         self._spawn(_task)
         return _ok({'started': True})

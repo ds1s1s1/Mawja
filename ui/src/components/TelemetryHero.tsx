@@ -40,12 +40,13 @@ export function TelemetryHero({
   const primaryCell = ltePcell || nrPcell || lteScells[0] || nrScells[0] || null;
   const totalCarriers = (ltePcell ? 1 : 0) + lteScells.length + (nrPcell ? 1 : 0) + nrScells.length;
 
+  const congestion = connected ? signal?.congestion_level : undefined;
   const congBadgeStyle =
-    signal?.congestion_level === 'high'
+    congestion === 'high'
       ? 'bg-rose-500/12 text-rose-300 border-rose-500/30'
-      : signal?.congestion_level === 'medium'
+      : congestion === 'medium'
         ? 'bg-amber-500/12 text-amber-300 border-amber-500/30'
-        : signal?.congestion_level === 'low'
+        : congestion === 'low'
           ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
           : 'bg-slate-900 text-slate-400 border-[#1B2840]';
 

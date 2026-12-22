@@ -5,6 +5,9 @@ Spanish live in the locales package.
 """
 
 import ctypes
+from urllib.parse import urlsplit
+
+import requests
 
 from .locales import TRANSLATIONS
 
@@ -38,7 +41,19 @@ def get_language():
 def tr(text, **values):
     if _language != 'en':
         text = TRANSLATIONS.get(_language, {}).get(text, text)
-    return text.format(**values) if values else text
+    if not values:
+        return text
+    return text.format(**{k: error_text(v) if isinstance(v, Exception) else v for k, v in values.items()})
+
+
+def error_text(error):
+    """What to tell the user about an exception. Network failures carry only library internals in their text."""
+    if not isinstance(error, (requests.ConnectionError, requests.Timeout, ConnectionError, TimeoutError)):
+        return str(error)
+    host = urlsplit(getattr(getattr(error, 'request', None), 'url', None) or '').hostname
+    if host:
+        return tr('{host} is not answering. Check the address and the connection.', host=host)
+    return tr('The router is not answering. Check the address and the connection.')
 
 
 def tr_noop(text):

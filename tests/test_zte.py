@@ -54,7 +54,7 @@ class FakeRouter:
                 self._reply({'result': router.write(form)})
 
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
         self.address = f'127.0.0.1:{self.server.server_address[1]}'
 
     def close(self):
@@ -145,6 +145,8 @@ class ZTETests(unittest.TestCase):
         sig = client.get_signal()
         self.assertEqual((sig['rsrp_4g'], sig['sinr_4g'], sig['sinr_5g']), ('-91dBm', '14.5dB', '21dB'))
         self.assertEqual(sig['band'], 'B3 + n78')
+        self.assertFalse(sig['is_endc'])
+        self.assertTrue(self.connect(fields={'network_type': 'ENDC'}).get_signal()['is_endc'])
 
     def test_missing_values_do_not_become_a_bare_unit(self):
         client = self.connect(fields={'Z5g_rsrp': '', 'nr5g_action_band': ''})
