@@ -1,0 +1,222 @@
+/// Tab 2: Gated until connected; bespoke 2-line BandTiles, 14 Saudi Presets, Network Mode & Native Scan.
+library;
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/constants.dart';
+import '../../core/i18n.dart';
+import '../../core/theme.dart';
+import '../../state/mawja_controller.dart';
+import '../../ui/widgets/custom_controls.dart';
+
+class BandsScreen extends ConsumerWidget {
+  const BandsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final st = ref.watch(mawjaControllerProvider);
+    final ctrl = ref.read(mawjaControllerProvider.notifier);
+    String t(String k) => MawjaStrings.of(st.lang, k);
+
+    if (!st.connected) {
+      return ConnectRequiredGate(lang: st.lang, onGoConnect: () => ctrl.setTab(0));
+    }
+
+    final nsaMissingAnchor = st.selected5g.isNotEmpty && st.selected4g.isEmpty;
+
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Text('4G LTE', style: MawjaTypography.mono.copyWith(fontWeight: FontWeight.w700, color: MawjaColors.primary)),
+                    const Spacer(),
+                    TextButton(onPressed: ctrl.clearBandSelection, child: Text(t('clear_all'))),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: lteBandsCatalog
+                      .map((b) => BandTile(
+                            meta: b,
+                            selected: st.selected4g.contains(b.num),
+                            onTap: () => ctrl.toggleBand4g(b.num),
+                          ))
+                      .toList(),
+                ),
+                const SizedBox(height: 14),
+                Text('5G NR', style: MawjaTypography.mono.copyWith(fontWeight: FontWeight.w700, color: MawjaColors.nr)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: nrBandsCatalog
+                      .map((b) => BandTile(
+                            meta: b,
+                            selected: st.selected5g.contains(b.num),
+                            onTap: () => ctrl.toggleBand5g(b.num),
+                          ))
+                      .toList(),
+                ),
+                const SizedBox(height: 12),
+                Text(t('net_mode'), style: const TextStyle(fontSize: 12, color: MawjaColors.textMuted)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: networkModesCatalog.map((m) {
+                    final on = st.networkMode == m.code;
+                    return GestureDetector(
+                      onTap: () => ctrl.setNetworkMode(m.code),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                        decoration: BoxDecoration(
+                          color: on ? MawjaColors.accentBlue.withValues(alpha: 0.22) : MawjaColors.well,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: on ? MawjaColors.primary : MawjaColors.hairline),
+                        ),
+                        child: Text(t(m.labelKey), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                if (nsaMissingAnchor) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: MawjaColors.warn.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: MawjaColors.warn.withValues(alpha: 0.45)),
+                    ),
+                    child: Text(t('nsa_warn'), style: const TextStyle(fontSize: 12, color: MawjaColors.warn)),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                ElevatedButton.icon(
+                  onPressed: !st.busy ? ctrl.lockSelectedBands : null,
+                  icon: const Icon(Icons.lock_outline),
+                  label: Text(t('lock_bands')),
+                ),
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(t('safe_lock'), style: const TextStyle(fontSize: 13)),
+                  value: st.safeLock,
+                  onChanged: ctrl.setSafeLock,
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(t('presets'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 10),
+                for (final p in saudiBandPresets)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: !st.busy ? () => ctrl.applyPreset(p) : null,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: MawjaColors.well,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: MawjaColors.hairline),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Directionality(
+                                    textDirection: TextDirection.ltr,
+                                    child: Text(
+                                      p.label,
+                                      style: MawjaTypography.mono.copyWith(fontSize: 13, fontWeight: FontWeight.w700, color: MawjaColors.primary),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(t(p.descKey), style: const TextStyle(fontSize: 11, color: MawjaColors.textMuted)),
+                                ],
+                              ),
+                            ),
+                            const Icon(Icons.bolt, size: 18, color: MawjaColors.endc),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (ctrl.activeCapabilities.nativeBandScan) ...[
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: !st.busy ? () => ctrl.runNativeScan('4g') : null,
+                          child: Text(t('native_scan_4g')),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: !st.busy ? () => ctrl.runNativeScan('5g') : null,
+                          child: Text(t('native_scan_5g')),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (st.nativeScanBands.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: st.nativeScanBands
+                          .map((e) => Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: e.currentIsp ? MawjaColors.endc.withValues(alpha: 0.14) : MawjaColors.well,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: e.currentIsp ? MawjaColors.endc : MawjaColors.hairline),
+                                ),
+                                child: Text('${e.band} · ${e.operatorName}', style: MawjaTypography.mono.copyWith(fontSize: 11)),
+                              ))
+                          .toList(),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
