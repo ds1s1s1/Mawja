@@ -993,6 +993,11 @@ class HuaweiController:
 
     # ------------------------------------------------------------------ Antenna (AntennaTypeEnum)
 
+    def get_antenna_mode(self):
+        """Selected antenna, or None when the firmware does not say."""
+        value = str(self._get_optional('device/antenna_set_type').get('antennasettype', '')).strip()
+        return {'0': 'internal', '1': 'external', '2': 'external_1', '3': 'auto'}.get(value)
+
     def set_antenna_mode(self, mode):
         """Set Huawei antenna mode using verified AntennaTypeEnum (0/1/2/3; rejects MIX)."""
         key = str(mode).strip().lower()

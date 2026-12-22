@@ -12,9 +12,10 @@ if sys.stdout is None:
 if sys.stderr is None:
     sys.stderr = io.StringIO()
 
-from . import __version__
+from . import __version__, cli, desktop
 from .bridge import MawjaAPI
 from .constants import APP_NAME
+from .i18n import tr
 from .storage import load_settings
 
 
@@ -50,7 +51,54 @@ def _show_native_error(title, message):
         print(f'{title}: {message}', file=sys.stderr)
 
 
+def tray_labels():
+    return [tr('Open Mawja'), tr('Reconnect to the tower'), tr('Exit')]
+
+
+def connect_window(api, window, start_hidden):
+    """Tray, notifications and close-to-tray for the main window."""
+    api._attach_window(window)
+    api._window_hidden = start_hidden
+
+    def show():
+        window.show()
+        window.restore()
+        api._window_hidden = False
+
+    def leave():
+        api._exiting = True
+        window.destroy()
+
+    def on_closing():
+        options = api._desktop_options()
+        if options['close_to_tray'] and api._tray and not api._exiting:
+            window.hide()
+            api._window_hidden = True
+            return False
+        return True
+
+    def hidden(value):
+        api._window_hidden = value
+
+    window.events.closing += on_closing
+    window.events.minimized += lambda: hidden(True)
+    window.events.restored += lambda: hidden(False)
+    window.events.closed += lambda: api._shutdown()
+
+    actions = [show, lambda: api.reattach_wan(), leave]
+    api._tray = desktop.Tray(resolve_icon_path(), APP_NAME, show, list(zip(tray_labels(), actions)))
+    api._tray_labels = tray_labels
+    options = api._desktop_options()
+    api._tray.set_visible(options['tray'] or options['close_to_tray'] or start_hidden)
+    return show
+
+
 def main():
+    args = sys.argv[1:]
+    if args and args[0] in (*cli.COMMANDS, '-h', '--help'):
+        sys.exit(cli.main(args))
+    start_hidden = '--minimized' in args
+
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('mawja.routerlock')
     except Exception:
@@ -73,6 +121,11 @@ def main():
         )
         sys.exit(1)
 
+    instance = desktop.SingleInstance()
+    if not instance.is_first:
+        instance.wake_the_other()
+        return
+
     settings = load_settings()
     api = MawjaAPI(settings, start_background_loops=True)
     api._install_exception_hooks()
@@ -89,9 +142,9 @@ def main():
         min_size=(1024, 720),
         background_color='#060A12',
         text_select=True,
+        hidden=start_hidden,
     )
-    api._attach_window(window)
-    window.events.closed += lambda: api._shutdown()
+    instance.on_wake(connect_window(api, window, start_hidden))
 
     icon = resolve_icon_path()
     # http_server=True serves built Vite ES modules over loopback HTTP (avoids file:// CORS blocks)
@@ -103,16 +156,10 @@ def main():
     if icon:
         start_kwargs['icon'] = icon
     try:
-        webview.start(**start_kwargs)
-    except TypeError:
-        # Older/alternate pywebview versions may not accept `icon` kwarg on start()
-        start_kwargs.pop('icon', None)
-        webview.start(**start_kwargs)
-    except Exception:
-        # Fallback if explicit edgechromium kwarg fails on an unusual host
-        start_kwargs.pop('gui', None)
-        start_kwargs.pop('icon', None)
-        webview.start(**start_kwargs)
+        webview.start(api._auto_connect, **start_kwargs)
+    finally:
+        # The window is gone. Let a running scan put the bands back and log out before leaving.
+        api._shutdown()
 
 
 if __name__ == '__main__':

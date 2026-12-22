@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 from ds1_router_lock import bridge, storage, web_app
+from ds1_router_lock.routers.huawei import HuaweiController
 
 
 class MawjaBridgeTests(unittest.TestCase):
@@ -270,15 +271,16 @@ class MawjaBridgeTests(unittest.TestCase):
         self.assertTrue(any('__mawjaDispatch("ping_matrix"' in ev for ev in events))
 
         # Dynamic Huawei 100003 capability gating + set_language connection refresh
-        fake_hw = mock.MagicMock()
-        fake_hw.get_capability.return_value = 'permission_gated'
-        api._huawei_client = fake_hw
+        real_hw = HuaweiController('192.168.8.1', 'pw')
+        for endpoint in real_hw.CELL_LOCK_ENDPOINTS:
+            real_hw._capability_cache[endpoint] = 'E'  # what a 100003 answer leaves behind
+        api._huawei_client = real_hw
         caps_gated = api._engine_capabilities('huawei')
         self.assertFalse(caps_gated['cell_lock'])
         self.assertEqual(caps_gated['cell_lock_code'], '100003')
         self.assertIn('100003', caps_gated['cell_lock_reason'])
 
-        fake_hw.get_capability.return_value = 'supported'
+        real_hw._capability_cache.clear()
         caps_ok = api._engine_capabilities('huawei')
         self.assertTrue(caps_ok['cell_lock'])
         self.assertEqual(caps_ok['cell_lock_code'], '')

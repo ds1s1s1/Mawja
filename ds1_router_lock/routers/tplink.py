@@ -1231,6 +1231,14 @@ class TPLinkController:
 
         return self._with_session(_op)
 
+    def get_antenna_mode(self):
+        def _op(router):
+            act_cls = self._get_real_act_item_cls(router)
+            rows = self._read_optional_full(router, act_cls.GET, 'DEV2_LTE_WAN_CFG', LTE_STACK)
+            return {'0': 'internal', '1': 'external'}.get(str(rows[0].get('antennaType', '')).strip()) if rows else None
+
+        return self._with_session(_op)
+
     def set_antenna_mode(self, mode):
         """Set Internal ('0') or External ('1') antenna on NX600 via DEV2_LTE_WAN_CFG."""
         raw = str(mode).strip().lower()
