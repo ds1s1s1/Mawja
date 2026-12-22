@@ -19,7 +19,6 @@ class RouterModelSpec {
     required this.defaultIp,
     required this.autoHex,
     this.netBand = '0',
-    this.nrAuto = 'AUTO',
   });
 
   final String brand;
@@ -28,7 +27,6 @@ class RouterModelSpec {
   final String defaultIp;
   final String autoHex;
   final String netBand;
-  final String nrAuto;
 }
 
 /// Same catalog as `ds1_router_lock/constants.py`.
@@ -40,18 +38,18 @@ const List<RouterModelSpec> supportedRouterModels = [
   RouterModelSpec(brand: 'TP-Link', name: 'TP-Link Archer NX510v / Deco X50-5G', engine: RouterEngineType.tplink, defaultIp: '192.168.1.1', autoHex: 'AUTO'),
   RouterModelSpec(brand: 'TP-Link', name: 'TP-Link Archer MR600 / MR400 (4G+)', engine: RouterEngineType.tplink, defaultIp: '192.168.1.1', autoHex: 'AUTO'),
   // Brovi 5G
-  RouterModelSpec(brand: 'Brovi', name: 'Brovi H155-383 (5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7a0080800d5', netBand: '3fffffff', nrAuto: '7fffffffffffffff'),
-  RouterModelSpec(brand: 'Brovi', name: 'Brovi H153-381 (5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7a0080800d5', netBand: '0', nrAuto: '7fffffffffffffff'),
-  RouterModelSpec(brand: 'Brovi', name: 'Brovi H155-381 (5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7a0080800d5', netBand: '0', nrAuto: '7fffffffffffffff'),
-  RouterModelSpec(brand: 'Brovi', name: 'Brovi H155-382 (5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7a0080800d5', netBand: '0', nrAuto: '7fffffffffffffff'),
-  RouterModelSpec(brand: 'Brovi', name: 'Brovi H158-381 (5G Pro)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '0', nrAuto: '7fffffffffffffff'),
+  RouterModelSpec(brand: 'Brovi', name: 'Brovi H155-383 (5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7a0080800d5', netBand: '3fffffff'),
+  RouterModelSpec(brand: 'Brovi', name: 'Brovi H153-381 (5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7a0080800d5', netBand: '0'),
+  RouterModelSpec(brand: 'Brovi', name: 'Brovi H155-381 (5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7a0080800d5', netBand: '0'),
+  RouterModelSpec(brand: 'Brovi', name: 'Brovi H155-382 (5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7a0080800d5', netBand: '0'),
+  RouterModelSpec(brand: 'Brovi', name: 'Brovi H158-381 (5G Pro)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '0'),
   // Huawei
-  RouterModelSpec(brand: 'Huawei', name: 'Huawei H122-373 (CPE Pro 2 5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff', nrAuto: '7fffffffffffffff'),
-  RouterModelSpec(brand: 'Huawei', name: 'Huawei H112-370 (CPE Pro 5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff', nrAuto: '7fffffffffffffff'),
-  RouterModelSpec(brand: 'Huawei', name: 'Huawei H112-372 (CPE Pro 5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff', nrAuto: '7fffffffffffffff'),
-  RouterModelSpec(brand: 'Huawei', name: 'Huawei H312-371 (5G Outdoor)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff', nrAuto: '7fffffffffffffff'),
-  RouterModelSpec(brand: 'Huawei', name: 'Huawei B818-263 (4G+ Cat19)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff', nrAuto: '0'),
-  RouterModelSpec(brand: 'Huawei', name: 'Huawei B628 / B535 / B715 (4G+)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff', nrAuto: '0'),
+  RouterModelSpec(brand: 'Huawei', name: 'Huawei H122-373 (CPE Pro 2 5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff'),
+  RouterModelSpec(brand: 'Huawei', name: 'Huawei H112-370 (CPE Pro 5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff'),
+  RouterModelSpec(brand: 'Huawei', name: 'Huawei H112-372 (CPE Pro 5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff'),
+  RouterModelSpec(brand: 'Huawei', name: 'Huawei H312-371 (5G Outdoor)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff'),
+  RouterModelSpec(brand: 'Huawei', name: 'Huawei B818-263 (4G+ Cat19)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff'),
+  RouterModelSpec(brand: 'Huawei', name: 'Huawei B628 / B535 / B715 (4G+)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff'),
   // ZTE
   RouterModelSpec(brand: 'ZTE', name: 'ZTE MC801A / MC801A1 (5G)', engine: RouterEngineType.zte, defaultIp: '192.168.0.1', autoHex: '0xA3E2AB0908DF'),
   RouterModelSpec(brand: 'ZTE', name: 'ZTE MC888 / MC888 Pro (5G)', engine: RouterEngineType.zte, defaultIp: '192.168.0.1', autoHex: '0xA3E2AB0908DF'),

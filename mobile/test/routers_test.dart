@@ -385,6 +385,7 @@ void main() {
       expect(lock.nrBands, [77, 78]);
       await hw.applyBands(lteHex: 'AUTO');
       expect((await hw.getBandLock())!.lteBands.length, greaterThan(40));
+      expect((await hw.getBandLock())!.nrBands, containsAll([41, 77, 78]));
     });
 
     test('an OK that changes nothing is an error', () async {

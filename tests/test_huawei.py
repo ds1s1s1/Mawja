@@ -5,10 +5,11 @@ import logging
 import pathlib
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from ds1_router_lock import app as app_mod
 from ds1_router_lock.routers import huawei as hw
-from ds1_router_lock.signal_utils import parse_db_num
+from ds1_router_lock.signal_utils import hex_to_band_numbers, parse_db_num
 
 
 class FakeHiLinkError(Exception):
@@ -670,6 +671,32 @@ class RealLibraryCallTests(unittest.TestCase):
         self.assertEqual(ctrl.get_band_lock(), {'lte_hex': 'AUTO', 'mode': '00', 'nr_bands': []})
         ctrl, _ = self._controller({'net/net-mode': {'NetworkMode': '03', 'LTEBand': '5', 'NRBand': '20000000000000000000'}})
         self.assertEqual(ctrl.get_band_lock(), {'lte_hex': '5', 'mode': '03', 'nr_bands': [78]})
+
+    def test_auto_opens_a_5g_lock_and_accepts_a_narrower_answer(self):
+        locked = {'NetworkMode': '00', 'LTEBand': '4', 'NRBand': '20000000000000000000'}
+        opened = {'NetworkMode': '00', 'LTEBand': '80800D5', 'NRBand': '7'}
+        replies = {'net/net-mode': locked}
+        ctrl, sent = self._controller(replies)
+        write = ctrl._call
+
+        def call(endpoint, fn, **kwargs):
+            result = write(endpoint, fn, **kwargs)
+            if kwargs.get('cache_key', '').startswith('POST'):
+                replies['net/net-mode'] = opened
+            return result
+
+        with mock.patch.object(ctrl, '_call', side_effect=call):
+            ctrl.apply_band('AUTO')
+        self.assertTrue({77, 78, 41} <= set(hex_to_band_numbers(sent[0][1]['NRBand'])))
+
+        ctrl, _ = self._controller({'net/net-mode': locked})  # answers OK but keeps the lock
+        with self.assertRaises(hw.HuaweiError):
+            ctrl.apply_band('AUTO')
+
+        wide = {'NetworkMode': '00', 'LTEBand': '7FFFFFFFFFFFFFFF', 'NRBand': '7FFFFFFFFFFFFFFF'}
+        ctrl, sent = self._controller({'net/net-mode': wide})
+        ctrl.apply_band('AUTO')
+        self.assertNotIn('NRBand', sent[0][1])
 
 
 if __name__ == '__main__':

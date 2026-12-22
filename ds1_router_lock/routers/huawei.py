@@ -11,6 +11,7 @@ import re
 import threading
 import time
 
+from ..constants import EXTRA_5G_BANDS, INDIVIDUAL_5G_BANDS
 from ..i18n import tr
 from ..signal_utils import band_mask, hex_to_band_numbers, parse_db_num
 
@@ -850,14 +851,17 @@ class HuaweiController:
             is_auto = int(lte_hex, 16) in (int(self.auto_hex, 16), 0x7FFFFFFFFFFFFFFF)
         except ValueError:
             is_auto = True
-        nr_hex = str(net.get('NRBand') or '').strip()
-        nr_bands = hex_to_band_numbers(nr_hex)
         return {
             'lte_hex': 'AUTO' if is_auto else lte_hex,
             'mode': str(net.get('NetworkMode') or '00').strip() or '00',
-            # A long list is the firmware's "everything allowed", not a lock
-            'nr_bands': nr_bands if len(nr_bands) <= 8 else [],
+            'nr_bands': self._nr_lock(net),
         }
+
+    @staticmethod
+    def _nr_lock(net):
+        """5G bands the router is limited to. A long list is the firmware's "everything allowed", not a lock."""
+        bands = hex_to_band_numbers(str(net.get('NRBand') or '').strip())
+        return bands if len(bands) <= 8 else []
 
     def apply_band(self, lte_hex, mode='00', nr_bands_list=None):
         """Apply LTE band / network mode via net/net-mode with NRBand guard and readback."""
@@ -878,7 +882,8 @@ class HuaweiController:
         if net_band_orig in (None, ''):
             net_band_orig = '0' if self.model_type == 'brovi_new' else '3fffffff'
 
-        if str(lte_hex).strip().upper() == 'AUTO':
+        is_auto = str(lte_hex).strip().upper() == 'AUTO'
+        if is_auto:
             lte_upper = self.auto_hex.replace('0x', '').replace('0X', '').strip().upper()
         else:
             lte_upper = str(lte_hex).replace('0x', '').replace('0X', '').strip().upper()
@@ -888,6 +893,10 @@ class HuaweiController:
             'NetworkBand': str(net_band_orig),
             'LTEBand': lte_upper,
         }
+        # Automatic also has to open a 5G lock. The firmware's own "everything" value is not documented,
+        # so name every band the app knows, and leave the field alone when it is not a lock.
+        if is_auto and not nr_list and self._nr_lock(curr_net):
+            nr_list = [*INDIVIDUAL_5G_BANDS.values(), *EXTRA_5G_BANDS]
         # Only include NRBand when firmware actually exposes it in net/net-mode
         if nr_list and has_nr_field:
             mask = band_mask(nr_list)
@@ -926,6 +935,10 @@ class HuaweiController:
             lte_matches = int(actual_lte, 16) == int(lte_upper, 16)
         except ValueError:
             lte_matches = actual_lte == lte_upper
+        if is_auto and not lte_matches:
+            # Some firmwares answer with just the bands they have. Four or fewer unchanged ones are the old lock.
+            unchanged = actual_lte == str(curr_net.get('LTEBand', '')).strip().upper().replace('0X', '')
+            lte_matches = not unchanged or len(hex_to_band_numbers(actual_lte)) > 4
         if not lte_matches or (actual_mode and actual_mode != str(mode)):
             raise HuaweiError(
                 f'net/net-mode readback mismatch: got NetworkMode={actual_mode!r}, LTEBand={actual_lte!r} '

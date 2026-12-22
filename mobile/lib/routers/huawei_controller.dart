@@ -35,7 +35,6 @@ class HuaweiController implements RouterController {
     required this.password,
     this.username = 'admin',
     this.autoHex = '7fffffffffffffff',
-    this.nrAutoHex = '7fffffffffffffff',
     this.netBand = '3fffffff',
     this.pollInterval = const Duration(seconds: 1),
     HuaweiTransport? transport,
@@ -61,6 +60,7 @@ class HuaweiController implements RouterController {
     41: 'B42',
     42: 'B43',
   };
+  static const List<int> allNrBands = [1, 2, 3, 5, 7, 8, 12, 20, 25, 28, 38, 40, 41, 66, 71, 75, 77, 78, 79];
   static const List<String> _cellLockPaths = ['net/lock-freq', 'ntwk/celllock', 'net/cell-lock'];
 
   final String ip;
@@ -69,7 +69,6 @@ class HuaweiController implements RouterController {
 
   /// Masks that mean "every band" on this model, sent when the user picks auto.
   final String autoHex;
-  final String nrAutoHex;
   final String netBand;
   final Duration pollInterval;
   final LanHttpClient? _ownedClient;
@@ -472,8 +471,10 @@ class HuaweiController implements RouterController {
     }
     final lteAuto = lteHex.trim().toUpperCase() == 'AUTO';
     final lte = (lteAuto ? autoHex : lteHex).trim().replaceFirst(RegExp(r'^0x', caseSensitive: false), '').toUpperCase();
-    // Plain "auto" also has to clear an earlier 5G lock.
-    final nr = nrBands.isNotEmpty ? bandsToHex(nrBands) : (lteAuto ? nrAutoHex.toUpperCase() : cur['NRBand']);
+    // Plain "auto" also has to clear an earlier 5G lock. The firmware's own "everything" value is not
+    // documented, so name every known band, and leave a long list alone: that is not a lock.
+    final nrLocked = hexToBandNumbers(cur['NRBand'] ?? '').length <= 8;
+    final nr = nrBands.isNotEmpty ? bandsToHex(nrBands) : (lteAuto && nrLocked ? bandsToHex(allNrBands) : cur['NRBand']);
     final curNetBand = cur['NetworkBand'] ?? '';
     await _request(
       'POST',

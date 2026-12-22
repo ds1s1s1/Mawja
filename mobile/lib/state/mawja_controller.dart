@@ -289,7 +289,6 @@ final routerFactoryProvider = Provider<RouterFactory>(
             ip: ip,
             password: password,
             autoHex: model.autoHex,
-            nrAutoHex: model.nrAuto,
             netBand: model.netBand,
           ),
         RouterEngineType.zte => ZteController(ip: ip, password: password),
