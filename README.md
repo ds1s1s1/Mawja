@@ -30,20 +30,42 @@
 
 ## Features
 
-- **Band locking**: lock any mix of 4G (B1 to B41) and 5G (n1 to n78) bands, or pick a ready-made combination
-- **Pro CA / EN-DC RF telemetry**: live per-carrier bandwidth, MIMO RI, CQI, modulation, EN-DC badge, and human-readable Rx/Tx throughput
-- **Native router band scan**: trigger on-router 4G/5G band discovery on TP-Link Archer NX600
-- **Cell lock**: pin the router to one cell (PCI + EARFCN) so it stops hopping to a busy one (where firmware allows)
-- **Tower scan**: tries each band where you are and ranks them by signal and congestion
-- **Real CA test**: checks whether your line actually gets carrier aggregation and locks the best 4G + 5G bands (TP-Link)
-- **Speed tests**: 12-stream download test and a bufferbloat test (ping while downloading)
-- **Auto optimizer**: finds and locks the most stable band for gaming or the fastest one for downloads
-- **Guards**: put the band lock back if the router drops it, wake 5G up when it falls back, reconnect when ping gets too high
-- **Antenna alignment**: live animated RSRP/SINR meter with a beep that gets higher as the signal improves
-- **SIM and SMS**: PIN/PUK unlock, auto unlock on connect, read and send SMS
+**Bands and towers**
+
+- **Band locking**: lock any mix of 4G and 5G bands your router supports, or pick a ready-made combination. You can save your own.
+- **Safe-Lock**: if the router gets no connection after a lock, the bands it had before are put back.
+- **Tower scan**: tries each band where you are and ranks them by signal and congestion. You can stop it at any time and your bands come back.
+- **Cell lock**: pin the router to one cell (PCI + EARFCN) so it stops hopping to a busy one, where the firmware allows it
+- **CA test and native band scan** on TP-Link: checks whether your line really gets carrier aggregation and locks the best 4G + 5G bands
+- **Auto optimizer**: finds the most stable band for gaming or the fastest one for downloads
+
+**Watching the connection**
+
+- **Live signal**: RSRP, SINR, RSRQ, carriers, modulation, tower number and current throughput, refreshed on its own. If the router drops off, the app reconnects by itself.
+- **Monitor tab**: charts of signal, ping and data rate for the last hour, day, week or month, the best hours for ping, the cells you were on and a list of outages. Exports to Excel.
+- **Data usage**: today and this month, with a warning when you get close to your plan
+- **Mini window**: the main numbers in a small window that stays on top of your game
+- **Antenna alignment**: a live meter with a beep that gets higher as the signal improves
+
+**Guards and automation**
+
+- Put the band lock back if the router drops it, bring 5G back when it falls to 4G, reconnect when ping gets too high
+- **Internet guard**: when the internet stops, reconnect to the tower, and reboot the router if that isn't enough (off by default)
+- **Schedule**: lock a set of bands, go back to automatic, reconnect or reboot at the times and days you choose
+- Tray icon, start with Windows and Windows notifications
+- **Command line** for scripts and the Windows Task Scheduler, see [below](#command-line)
+
+**The rest**
+
+- **Speed tests**: multi-connection download and upload, and a bufferbloat test (ping while the line is busy)
+- **Devices**: who is connected to the router
+- **SIM, SMS and USSD**: PIN/PUK unlock, read, send and delete messages, run codes such as balance checks
 - **Gaming**: DMZ/UPnP on the router, DNS presets and TCP tweaks on Windows
-- **Profiles**: save several routers; passwords and PINs are encrypted with Windows DPAPI (seamlessly migrates existing DS1 Router Lock profiles)
-- **Three languages**: English, Arabic and Spanish, picked from your Windows language and switchable in the top bar
+- **Profiles**: save several routers. Passwords and PINs are encrypted with Windows DPAPI.
+- **Backup**: save your settings to a file and load them on another PC. Passwords and PINs are left out.
+- **Three languages**: English, Arabic and Spanish
+
+There is also a [phone version](mobile) for Android and iOS, built with Flutter. It covers the signal, band lock, Safe-Lock, SMS and network tests, but the guards only run while it is open.
 
 ## Supported routers
 
@@ -54,26 +76,40 @@
 | Huawei | H122-373 (CPE Pro 2), H112-370 / H112-372 (CPE Pro), H312-371, B818-263, B628 / B535 / B715 | `192.168.8.1` |
 | ZTE | MC801A, MC888 / MC888 Pro, MC889, MU5001 / MU5120 | `192.168.0.1` |
 
-Not every feature is available on every model. Cell lock depends on what the carrier's firmware allows, and the native band scan / CA test currently work with TP-Link only.
+Not every feature is available on every model, and the app hides or disables what your router can't do:
+
+| | TP-Link | Huawei / Brovi | ZTE |
+| --- | :---: | :---: | :---: |
+| Band lock, SMS, connected devices | yes | yes | yes |
+| Native band scan, CA test | yes | no | no |
+| Cell lock | no | if the firmware allows it | yes |
+| USSD | no | yes | no |
+| SIM PIN/PUK, DMZ/UPnP | no | yes | no |
+
+The Huawei and ZTE parts follow the public protocol work of other projects and haven't been tried on every model in the list. If something doesn't work on yours, please open an issue.
 
 ## Installation
 
 ### Download (Standalone Portable `.exe`)
 
 1. Get `Mawja.exe` from the [latest release](https://github.com/ds1s1s1/ds1-router-lock/releases/latest).
-2. Run it directly — **standalone portable executable, nothing to install**.
+2. Run it. It is a single file and there is nothing to install.
 
 > [!NOTE]
 > The exe isn't code-signed, so Windows SmartScreen may warn you the first time. Click **More info** and then **Run anyway**. Some antivirus tools also flag PyInstaller apps by mistake; you can always [build it yourself](#building-from-source).
 
 ### From source
 
-Requires Python 3.10 or newer.
+Requires Python 3.10 or newer and Node.js 20 or newer (for the interface).
 
 ```sh
 git clone https://github.com/ds1s1s1/ds1-router-lock
 cd ds1-router-lock
 py -m pip install -r requirements.txt
+cd ui
+npm ci
+npm run build
+cd ..
 py run.py
 ```
 
@@ -84,7 +120,23 @@ py run.py
 3. Lock bands in **Bands & CA**, or let **Tower scan** and the **Auto optimizer** find good ones for you.
 4. Press **Save** to keep the router as a profile for next time.
 
+If a lock leaves you without internet, press **Remove the lock** in **Bands & CA** and the router goes back to choosing bands by itself.
+
 The **Help** tab has an assistant that reads your signal, explains what's going on and can apply a suggested fix in one click.
+
+### Command line
+
+The same program runs single commands without opening a window. It uses the router you connected to last, or the profile you name.
+
+```sh
+Mawja.exe status
+Mawja.exe lock B3 B1 n78
+Mawja.exe auto
+Mawja.exe speedtest --json
+Mawja.exe reboot --profile "Home"
+```
+
+The commands are `status`, `lock`, `auto`, `reattach`, `reboot`, `speedtest` and `profiles`. From source, use `py run.py status` and so on.
 
 ## FAQ
 
@@ -109,7 +161,19 @@ That's expected. The router has to reconnect to the tower on the new band. With 
 <details>
 <summary><b>Where are my settings stored?</b></summary>
 <br>
-In <code>%APPDATA%\Mawja</code>. Existing profiles and settings from <code>%APPDATA%\DS1 Router Lock</code> are read automatically with zero credential loss. Router passwords and SIM PINs are encrypted with Windows DPAPI, so only your Windows account on that PC can read them.
+In <code>%APPDATA%\Mawja</code>. Profiles and settings from the old <code>%APPDATA%\DS1 Router Lock</code> folder are picked up automatically. Router passwords and SIM PINs are encrypted with Windows DPAPI, so only your Windows account on that PC can read them.
+</details>
+
+<details>
+<summary><b>What does the app send over the internet?</b></summary>
+<br>
+It talks to your router on your own network. Speed tests and ping checks contact public servers (Cloudflare and Google, for example), and once at startup it asks GitHub whether there is a newer version, which you can turn off in <b>Settings</b>. Crash reports are off unless you turn them on.
+</details>
+
+<details>
+<summary><b>The data usage doesn't match my carrier's number</b></summary>
+<br>
+It is counted from the router's own counter while the app is running, so anything used while the app was closed can be missing. Treat it as an estimate.
 </details>
 
 <details>
@@ -124,13 +188,16 @@ No. It shows whether the modem is locked, but removing the lock needs an unlock 
 build.bat
 ```
 
-This builds the lean standalone portable executable at `dist\Mawja.exe` using the project virtualenv (`A:\DevStack\venvs\ds1-router-lock`) with heavy unused packages excluded.
+This installs what it needs, builds the interface and leaves the app at `dist\Mawja.exe`. You need Python and Node.js.
 
-To run the offline test suite:
+To run the tests (they use fake routers and never touch yours):
 
 ```sh
+py -m pip install customtkinter
 py -m unittest discover -s tests -t . -v
 ```
+
+While working on the interface, `npm run dev` in `ui` opens it in the browser with made-up data.
 
 ## Contributing
 
