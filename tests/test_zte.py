@@ -148,6 +148,15 @@ class ZTETests(unittest.TestCase):
         self.assertFalse(sig['is_endc'])
         self.assertTrue(self.connect(fields={'network_type': 'ENDC'}).get_signal()['is_endc'])
 
+    def test_carriers_and_hex_cell_numbers(self):
+        sig = self.connect(fields={
+            'lte_pci': '8e', 'lte_ca_pcell_bandwidth': '20.0',
+            'lte_multi_ca_scell_info': '1,220,1,1,100,15.0;2,88,1,28,9410,10.0;',
+        }).get_signal()
+        self.assertEqual(sig['pci'], '142')
+        self.assertEqual(sig['band'], 'B3 + B1 + B28 + n78')
+        self.assertEqual([c['dl_bw_mhz'] for c in (sig['lte_pcell'], *sig['lte_scells'])], [20, 15, 10])
+
     def test_missing_values_do_not_become_a_bare_unit(self):
         client = self.connect(fields={'Z5g_rsrp': '', 'nr5g_action_band': ''})
         self.assertEqual(client.get_signal()['rsrp_5g'], '--')

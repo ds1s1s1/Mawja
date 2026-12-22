@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import re
 import threading
 import time
 
@@ -11,11 +12,11 @@ from ..i18n import tr
 from ..signal_utils import hex_to_band_numbers
 
 ALL_LTE_BANDS = '0xA3E2AB0908DF'
-ALL_NR_BANDS = (1, 2, 3, 5, 7, 8, 20, 28, 38, 41, 50, 51, 66, 70, 71, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84)
+ALL_NR_BANDS = (1, 2, 3, 5, 7, 8, 20, 28, 38, 40, 41, 50, 51, 66, 70, 71, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84)
 
 SIGNAL_FIELDS = (
     'network_type,network_provider,rmcc,rmnc,mdm_mcc,mdm_mnc,'
-    'lte_ca_pcell_band,lte_ca_scell_band,lte_multi_ca_scell_info,'
+    'lte_ca_pcell_band,lte_ca_pcell_bandwidth,lte_ca_scell_band,lte_ca_scell_bandwidth,lte_multi_ca_scell_info,'
     'cell_id,lte_pci,wan_active_channel,lte_earfcn,lte_rsrp,lte_rsrq,lte_snr,lte_sinr,'
     'Z5g_rsrp,Z5g_rsrq,Z5g_SINR,Z5g_sinr,nr5g_action_band,nr5g_pci,nr5g_action_channel,'
     'realtime_rx_thrpt,realtime_tx_thrpt,monthly_rx_bytes,monthly_tx_bytes'
@@ -131,29 +132,39 @@ class ZTEController:
             value = _first(data, *names)
             return f'{value}{suffix}' if value else '--'
 
-        pcell = _first(data, 'lte_ca_pcell_band').upper().replace('B', '')
-        scell = _first(data, 'lte_ca_scell_band')
-        multi_ca = _first(data, 'lte_multi_ca_scell_info')
-        nr_band = _first(data, 'nr5g_action_band').lower().replace('n', '')
+        def carrier(prefix, band, bandwidth=''):
+            number = re.findall(r'\d+', band)
+            width = re.match(r'\d+', bandwidth.strip())
+            return {'band_label': f'{prefix}{number[-1]}', 'dl_bw_mhz': int(width[0]) if width else None} if number else None
 
-        bands = f'B{pcell}' if pcell else 'Auto'
-        if scell:
-            bands += f' + {scell}'
-        elif multi_ca:
-            bands += f' + CA({multi_ca})'
-        if nr_band:
-            bands += f' + n{nr_band}'
+        pcell = carrier('B', _first(data, 'lte_ca_pcell_band'), _first(data, 'lte_ca_pcell_bandwidth'))
+        nr_pcell = carrier('n', _first(data, 'nr5g_action_band'))
+        # One record per extra carrier: index, PCI, ?, band, EARFCN, bandwidth;
+        records = [r.split(',') for r in _first(data, 'lte_multi_ca_scell_info').split(';')]
+        scells = [carrier('B', r[3], r[5]) for r in records if len(r) >= 6]
+        if not scells:
+            scells = [carrier('B', _first(data, 'lte_ca_scell_band'), _first(data, 'lte_ca_scell_bandwidth'))]
+        scells = [c for c in scells if c]
+        labels = [c['band_label'] for c in (pcell, *scells, nr_pcell) if c]
 
         total = sum(int(data[k]) for k in ('monthly_rx_bytes', 'monthly_tx_bytes') if str(data.get(k) or '').isdigit())
         mcc = _first(data, 'rmcc', 'mdm_mcc')
         mnc = _first(data, 'rmnc', 'mdm_mnc')
+        try:
+            # Reported in hex, while the cell lock and every other router use decimal
+            pci = str(int(_first(data, 'lte_pci', 'nr5g_pci'), 16))
+        except ValueError:
+            pci = '--'
         return {
-            'band': bands,
-            'primary_b': pcell,
+            'band': ' + '.join(labels) or 'Auto',
+            'primary_b': pcell['band_label'][1:] if pcell else '',
+            'lte_pcell': pcell,
+            'lte_scells': scells,
+            'nr_pcell': nr_pcell,
             'mode': _first(data, 'network_type') or '5G/4G',
             'is_endc': _first(data, 'network_type') == 'ENDC',
             'cell_id': _first(data, 'cell_id') or '--',
-            'pci': _first(data, 'lte_pci', 'nr5g_pci') or '--',
+            'pci': pci,
             'earfcn': _first(data, 'lte_earfcn', 'wan_active_channel', 'nr5g_action_channel') or '--',
             'rsrp_4g': unit('dBm', 'lte_rsrp'),
             'rsrq_4g': unit('dB', 'lte_rsrq'),
