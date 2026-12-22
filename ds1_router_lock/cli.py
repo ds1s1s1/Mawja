@@ -27,7 +27,7 @@ def _grandparent_pid():
 def _use_parent_console():
     """The packaged exe is a window program, so it has to ask for the console it was started from.
     With the output sent to a file or a pipe it gets that as usual."""
-    if sys.stdout is not None:
+    if sys.__stdout__ is not None:  # sys.stdout has a stand-in by now
         return
     try:
         # The one-file exe runs as a child of its own unpacker, which has no console either

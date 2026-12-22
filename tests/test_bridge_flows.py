@@ -2,6 +2,8 @@
 
 import io
 import json
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -588,6 +590,12 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue().splitlines()[0])['lock'], 'B3 + n78')
         with self.assertRaises(SystemExit):
             cli.parse_bands(['B3', 'x9'])
+
+    def test_starts_without_output_streams(self):
+        # What the windowed exe gets when it is opened from Explorer
+        code = ('import sys; sys.stdout = sys.stderr = sys.__stdout__ = sys.__stderr__ = None; '
+                'from ds1_router_lock import web_app; print("fine")')
+        self.assertEqual(subprocess.run([sys.executable, '-c', code], timeout=60).returncode, 0)
 
 
 if __name__ == '__main__':
