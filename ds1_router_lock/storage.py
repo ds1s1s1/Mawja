@@ -10,6 +10,8 @@ import base64
 import ctypes
 import json
 import os
+import shutil
+import threading
 from ctypes import wintypes
 
 _APPDATA_ROOT = os.environ.get('APPDATA') or os.path.expanduser('~')
@@ -29,6 +31,8 @@ DEFAULT_PROFILES = {
     'TP-Link NX600': {'model': 'TP-Link Archer NX600 (5G)', 'ip': '192.168.1.1', 'password': ''},
     'Brovi 5G': {'model': 'Brovi H155-383 (5G)', 'ip': '192.168.8.1', 'password': ''},
 }
+
+_write_lock = threading.Lock()
 
 _PREFIX = 'dpapi:'
 _CRYPTPROTECT_UI_FORBIDDEN = 0x01
@@ -80,12 +84,26 @@ def _read_json(path):
 
 
 def _write_json(path, data):
+    """Write to a side file and swap it in, so a crash or power cut never leaves half a file."""
+    side = f'{path}.tmp'
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        with _write_lock:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(side, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            if _read_json(path) is not None:
+                shutil.copy2(path, f'{path}.bak')
+            os.replace(side, path)
+        return True
     except OSError:
-        pass
+        return False
+
+
+def _read_with_backup(path):
+    data = _read_json(path)
+    return data if data is not None else _read_json(f'{path}.bak')
 
 
 def _load_old_profiles():
@@ -101,7 +119,7 @@ def _load_old_profiles():
 
 
 def load_profiles():
-    data = _read_json(PROFILES_FILE)
+    data = _read_with_backup(PROFILES_FILE)
     if data is None:
         data = _read_json(LEGACY_PROFILES_FILE)
     if data is None:
@@ -132,15 +150,15 @@ def save_profiles(profiles):
             'sim_pin': encrypt(p.get('sim_pin', '')),
             'auto_pin': bool(p.get('auto_pin', False)),
         }
-    _write_json(PROFILES_FILE, data)
+    return _write_json(PROFILES_FILE, data)
 
 
 def load_settings():
-    data = _read_json(SETTINGS_FILE)
+    data = _read_with_backup(SETTINGS_FILE)
     if data is None:
         data = _read_json(LEGACY_SETTINGS_FILE)
     return data if isinstance(data, dict) else {}
 
 
 def save_settings(settings):
-    _write_json(SETTINGS_FILE, settings)
+    return _write_json(SETTINGS_FILE, settings)

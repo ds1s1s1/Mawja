@@ -21,14 +21,9 @@ def snapshot_band_state(engine, client):
                 'mode': net_mode,
                 'nr_bands': sel_5g if selected_mode == '2' else [],
             }
-        if engine == 'huawei':
-            net = client.get_net_mode() or {}
-            return {
-                'engine': 'huawei',
-                'lte_hex': str(net.get('LTEBand', 'AUTO')).strip() or 'AUTO',
-                'mode': str(net.get('NetworkMode', '00')).strip() or '00',
-                'nr_bands': [],
-            }
+        if engine in ('huawei', 'zte'):
+            lock = client.get_band_lock()
+            return {'engine': engine, **lock} if lock else None
     except Exception:
         return None
     return None
@@ -45,10 +40,11 @@ def verify_or_revert_band_lock(
     apply_fn=None,
 ):
     """Verify router attached cleanly after lock; revert to snapshot inside try/finally on failure."""
-    if engine != 'tplink' or client is None or not hasattr(client, 'wait_for_attach'):
+    if client is None or not hasattr(client, 'wait_for_attach'):
         return {'ok': True, 'reverted': False, 'reason': ''}
 
     attached = False
+    reverted = False
     reason = ''
     try:
         res = client.wait_for_attach(require_nr=require_nr, timeout=timeout, poll_interval=poll_interval)
@@ -69,10 +65,11 @@ def verify_or_revert_band_lock(
                     snapshot['mode'],
                     snapshot.get('nr_bands') or [],
                 )
-            except Exception:
-                pass
+                reverted = True
+            except Exception as exc:
+                reason = f'{reason}; revert failed: {exc}'
 
-    return {'ok': False, 'reverted': bool(snapshot and callable(apply_fn)), 'reason': reason}
+    return {'ok': False, 'reverted': reverted, 'reason': reason}
 
 
 def check_band_guard_drift(engine, client, locked_hex, locked_mode, locked_nr_list):
@@ -88,6 +85,10 @@ def check_band_guard_drift(engine, client, locked_hex, locked_mode, locked_nr_li
             return bool(curr_hex) and int(curr_hex, 16) != int(target_hex, 16)
         except ValueError:
             return bool(curr_hex) and curr_hex != target_hex
+
+    if engine == 'zte' and client is not None:
+        lock = client.get_band_lock()
+        return bool(lock) and lock['lte_hex'] != (target_hex if target_hex == 'AUTO' else f'{int(target_hex, 16):X}')
 
     if engine == 'tplink' and client is not None:
         info = client.get_band_search_info() or {}

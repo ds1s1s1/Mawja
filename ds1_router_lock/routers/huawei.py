@@ -11,18 +11,21 @@ import re
 import threading
 import time
 
+from ..i18n import tr
 from ..signal_utils import band_mask, hex_to_band_numbers, parse_db_num
 
 try:
     from huawei_lte_api.Client import Client
     from huawei_lte_api.Connection import Connection
     from huawei_lte_api.enums.device import AntennaTypeEnum
+    from huawei_lte_api.enums.sms import BoxTypeEnum
     from huawei_lte_api import exceptions as huawei_exc
     HUAWEI_AVAILABLE = True
 except ImportError:
     Client = None
     Connection = None
     AntennaTypeEnum = None
+    BoxTypeEnum = None
     huawei_exc = None
     HUAWEI_AVAILABLE = False
 
@@ -776,10 +779,56 @@ class HuaweiController:
                 'nr_scells': nr_scells,
             },
             'neighbors': neighbors,
-            'rx_speed': None,
-            'tx_speed': None,
-            'total_statistics': None,
+            **self.get_traffic(),
         }
+
+    def get_traffic(self):
+        """Live rates (bytes/s) and the router's lifetime byte counter."""
+        data = self._get_optional('monitoring/traffic-statistics')
+        down, up = str(data.get('TotalDownload', '')), str(data.get('TotalUpload', ''))
+        return {
+            'rx_speed': _clean_val(data.get('CurrentDownloadRate')),
+            'tx_speed': _clean_val(data.get('CurrentUploadRate')),
+            'total_statistics': int(down) + int(up) if down.isdigit() and up.isdigit() else None,
+        }
+
+    def get_operator(self):
+        plmn = self._get_optional('net/current-plmn')
+        return {'plmn': _clean_val(plmn.get('Numeric')) or '',
+                'name': _clean_val(plmn.get('FullName')) or _clean_val(plmn.get('ShortName')) or ''}
+
+    def get_devices(self):
+        """Devices the router lists as connected right now."""
+        data = self._call('lan/HostInfo', lambda _conn, cli: cli.lan.host_info() or {})
+        hosts = ((data or {}).get('Hosts') or {}).get('Host') or []
+        rows = []
+        for h in hosts:
+            if str(h.get('Active', '1')) != '1':
+                continue
+            wired = 'ethernet' in str(h.get('InterfaceType', '')).lower() or 'lan' == str(h.get('InterfaceType', '')).lower()
+            rows.append({'name': str(h.get('ActualName') or h.get('HostName') or ''),
+                         'ip': str(h.get('IpAddress') or '').split(';')[0],
+                         'mac': str(h.get('MacAddress') or ''), 'link': 'lan' if wired else 'wifi'})
+        return rows
+
+    def send_ussd(self, code, timeout=25.0, poll_interval=1.5):
+        """Send a USSD code and wait for the network's reply."""
+        self._call('ussd/send', lambda _conn, cli: cli.ussd.send(str(code)), allow_cached_skip=False)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                reply = self._call('ussd/get', lambda _conn, cli: cli.ussd.get() or {},
+                                   allow_cached_skip=False, cache_unsupported=False)
+                text = _clean_val((reply or {}).get('content'))
+                if text:
+                    return text
+            except (HuaweiAuthError, HuaweiPermissionError):
+                raise
+            except HuaweiError:
+                pass  # the router answers with an error code until the network replies
+            if time.monotonic() >= deadline:
+                raise HuaweiError(tr('The network did not reply to {code}.', code=code), endpoint='ussd/get')
+            time.sleep(poll_interval)
 
     # ------------------------------------------------------------------ Network mode & band lock
 
@@ -792,6 +841,23 @@ class HuaweiController:
         if 'LTEBand' in res:
             self.locked_summary = decode_lte_band_mask(res.get('LTEBand'))
         return res
+
+    def get_band_lock(self):
+        """Current lock in the same shape every backend uses."""
+        net = self.get_net_mode()
+        lte_hex = str(net.get('LTEBand') or '').strip().upper().replace('0X', '')
+        try:
+            is_auto = int(lte_hex, 16) in (int(self.auto_hex, 16), 0x7FFFFFFFFFFFFFFF)
+        except ValueError:
+            is_auto = True
+        nr_hex = str(net.get('NRBand') or '').strip()
+        nr_bands = hex_to_band_numbers(nr_hex)
+        return {
+            'lte_hex': 'AUTO' if is_auto else lte_hex,
+            'mode': str(net.get('NetworkMode') or '00').strip() or '00',
+            # A long list is the firmware's "everything allowed", not a lock
+            'nr_bands': nr_bands if len(nr_bands) <= 8 else [],
+        }
 
     def apply_band(self, lte_hex, mode='00', nr_bands_list=None):
         """Apply LTE band / network mode via net/net-mode with NRBand guard and readback."""
@@ -871,6 +937,15 @@ class HuaweiController:
         return check
 
     # ------------------------------------------------------------------ Cell lock (honest guards)
+
+    CELL_LOCK_ENDPOINTS = ('net/lock-freq', 'ntwk/celllock', 'net/cell-lock')
+
+    def cell_lock_blocked(self):
+        """Error code when every cell lock endpoint has already been refused, else ''."""
+        states = [self.get_capability(e) for e in self.CELL_LOCK_ENDPOINTS]
+        if not all(s in ('E', 'F') for s in states):
+            return ''
+        return '100003' if 'E' in states else '-1'
 
     def apply_cell_lock(self, pci, earfcn, enable=True):
         """Attempt cell lock only if not cached permission-gated (100003) or unsupported (-1)."""
@@ -1002,6 +1077,19 @@ class HuaweiController:
             if poll_interval > 0:
                 time.sleep(poll_interval)
 
+    def wait_for_attach(self, *, require_nr=False, timeout=15.0, poll_interval=1.0):
+        """Poll monitoring/status until mobile data is up (ConnectionStatus 901)."""
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        while True:
+            state = str(self._get_optional('monitoring/status').get('ConnectionStatus', '')).strip()
+            nr_attached = False
+            if state == '901' and require_nr:
+                sig = self._get_optional('device/signal')
+                nr_attached = _clean_val(sig.get('nrrsrp')) is not None
+            if (state == '901' and (not require_nr or nr_attached)) or time.monotonic() >= deadline:
+                return {'connected': state == '901', 'connect_status': state, 'nr_attached': nr_attached}
+            time.sleep(poll_interval)
+
     # ------------------------------------------------------------------ DMZ / UPnP (per-endpoint honest results)
 
     def set_dmz_upnp(self, pc_ip, enable=True):
@@ -1060,40 +1148,47 @@ class HuaweiController:
     def get_sms_count(self):
         return self._call('sms/sms-count', lambda conn, _cli: conn.get('sms/sms-count') or {})
 
-    def get_sms_list(self, page=1, box_type=1, read_count=15):
-        """Read SMS inbox, handling Messages=None safely and surfacing 100005/125003 honestly."""
+    def get_sms_list(self, page=1, read_count=50):
+        """Read the inbox. Firmware without sms/sms-list still gives the last message of each contact."""
         try:
             data = self._call(
                 'sms/sms-list',
-                lambda _conn, cli: cli.sms.get_sms_list(page, box_type=box_type, read_count=read_count) or {},
+                lambda _conn, cli: cli.sms.get_sms_list(page, BoxTypeEnum.LOCAL_INBOX, read_count) or {},
             )
         except (HuaweiRequestFormatError, HuaweiSessionExpiredError, HuaweiPermissionError) as e:
-            if e.code in ('100005', '125003', '100003'):
+            try:
+                data = self._call('sms/sms-list-contact',
+                                  lambda _conn, cli: cli.sms.sms_list_contact(page, read_count) or {})
+            except (HuaweiError, AttributeError):
                 raise HuaweiError(
                     f'This firmware rejected sms/sms-list (code {e.code}); '
                     'WebUI uses uncaptured sms-list-phone / sms-list-contact endpoints.',
                     code=e.code, endpoint='sms/sms-list',
                 ) from e
-            raise
 
-        if not isinstance(data, dict):
-            return []
-        messages_node = data.get('Messages') or {}
-        if not isinstance(messages_node, dict):
-            return []
-        raw = messages_node.get('Message', [])
-        if raw is None:
-            return []
+        node = data.get('Messages') or data.get('messages') or {} if isinstance(data, dict) else {}
+        raw = (node.get('Message') or node.get('message') or []) if isinstance(node, dict) else []
         if isinstance(raw, dict):
             raw = [raw]
-        return [
-            {
-                'phone': str(m.get('Phone', '')),
-                'date': str(m.get('Date', '')),
-                'content': str(m.get('Content', '')),
-            }
-            for m in raw if isinstance(m, dict)
-        ]
+        messages = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            m = {str(k).lower(): v for k, v in item.items()}
+            messages.append({
+                'id': str(m.get('index') or ''),
+                'phone': str(m.get('phone') or ''),
+                'date': str(m.get('date') or ''),
+                'content': str(m.get('content') or ''),
+                'unread': str(m.get('smstat')) == '0',
+            })
+        return messages
+
+    def delete_sms(self, sms_id):
+        return self._call('sms/delete-sms', lambda _conn, cli: cli.sms.delete_sms(int(sms_id)), allow_cached_skip=False)
+
+    def mark_sms_read(self, sms_id):
+        return self._call('sms/set-read', lambda _conn, cli: cli.sms.set_read(int(sms_id)), allow_cached_skip=False)
 
     def send_sms(self, phone, content):
         return self._call(

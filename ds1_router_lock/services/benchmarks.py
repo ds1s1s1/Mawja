@@ -46,9 +46,10 @@ def measure_download_mbps(
             try:
                 with sess.get(url, stream=True, timeout=4) as r:
                     if getattr(r, 'status_code', 0) != 200:
+                        refusal = f'{name} (HTTP {r.status_code})'
                         with lock:
-                            if name not in blocked_providers:
-                                blocked_providers.append(f'{name} (HTTP {r.status_code})')
+                            if refusal not in blocked_providers:
+                                blocked_providers.append(refusal)
                         continue
                     with lock:
                         if name not in used_providers:
@@ -85,14 +86,16 @@ def measure_download_mbps(
             )
             on_progress(mbps, round(min(1.0, elapsed / max(0.1, float(duration_sec))), 3))
 
+    # Take the time before joining: waiting for the threads is not transfer time
     stop_evt.set()
+    measured = max(1.0, time.time() - warmup_end)
     for t in threads:
         t.join(timeout=0.5)
 
-    final_mbps = round((bytes_after[0] * 8) / (max(1.0, time.time() - warmup_end) * 1_000_000), 2)
+    final_mbps = round((bytes_after[0] * 8) / (measured * 1_000_000), 2)
     provider = used_providers[0] if used_providers else 'None'
 
-    if final_mbps < 0.5:
+    if final_mbps < 0.5 and not (stop_check and stop_check()):
         try:
             st = speedtest.Speedtest(secure=True)
             st.get_best_server()
@@ -108,6 +111,25 @@ def measure_download_mbps(
     }
 
 
+class _CountingBody:
+    """Upload body that reports bytes as the socket takes them, so slow links are not rounded down to zero."""
+
+    def __init__(self, size, on_bytes):
+        self._left = size
+        self._size = size
+        self._on_bytes = on_bytes
+
+    def __len__(self):
+        return self._size
+
+    def read(self, amount=-1):
+        n = self._left if amount is None or amount < 0 else min(amount, self._left)
+        self._left -= n
+        if n and self._on_bytes(n):
+            raise OSError('stopped')
+        return b'M' * n
+
+
 def measure_upload_mbps(
     duration_sec=4.0,
     on_progress=None,
@@ -115,24 +137,31 @@ def measure_upload_mbps(
     upload_url=UPLOAD_URL,
     session_factory=requests.Session,
 ):
-    """Multi-stream HTTP POST upload test (3-4s) with graceful fallback."""
+    """Multi-stream HTTP POST upload test (3-4s)."""
     stop_evt = threading.Event()
     start_time = time.time()
     end_time = start_time + float(duration_sec)
+    # The first part only fills socket buffers, so it does not count
+    warmup_end = start_time + min(1.0, float(duration_sec) / 3)
     sent_bytes = [0]
+    refused = threading.Event()
     lock = threading.Lock()
-    payload_chunk = b'M' * 262144  # 256 KB per POST
     provider = 'Cloudflare'
+
+    def _count(n):
+        now = time.time()
+        if now >= warmup_end:
+            with lock:
+                sent_bytes[0] += n
+        return stop_evt.is_set() or now >= end_time or bool(stop_check and stop_check())
 
     def _worker():
         sess = session_factory()
         while not stop_evt.is_set() and not (stop_check and stop_check()) and time.time() < end_time:
             try:
-                r = sess.post(upload_url, data=payload_chunk, timeout=4)
-                if getattr(r, 'status_code', 0) in (200, 204):
-                    with lock:
-                        sent_bytes[0] += len(payload_chunk)
-                else:
+                r = sess.post(upload_url, data=_CountingBody(4_000_000, _count), timeout=6)
+                if getattr(r, 'status_code', 0) not in (200, 204):
+                    refused.set()
                     break
             except Exception:
                 break
@@ -146,15 +175,16 @@ def measure_upload_mbps(
     while time.time() < end_time and not (stop_check and stop_check()):
         time.sleep(0.25)
         if on_progress:
-            elapsed = max(0.2, time.time() - start_time)
-            ul = round((sent_bytes[0] * 8) / (elapsed * 1_000_000), 1)
-            on_progress(ul, round(min(1.0, elapsed / max(0.1, float(duration_sec))), 3))
+            now = time.time()
+            ul = round((sent_bytes[0] * 8) / (max(0.2, now - warmup_end) * 1_000_000), 1)
+            on_progress(ul, round(min(1.0, (now - start_time) / max(0.1, float(duration_sec))), 3))
 
     stop_evt.set()
+    measured = max(0.2, time.time() - warmup_end)
     for t in threads:
         t.join(timeout=0.5)
 
-    ul_mbps = round((sent_bytes[0] * 8) / (max(0.5, time.time() - start_time) * 1_000_000), 2)
+    ul_mbps = 0.0 if refused.is_set() else round((sent_bytes[0] * 8) / (measured * 1_000_000), 2)
     return {'ul_mbps': ul_mbps, 'provider': provider if ul_mbps > 0 else 'N/A'}
 
 
@@ -311,18 +341,27 @@ def _probe_tcp_family(host, port, family, timeout=3.0):
         sock.close()
 
 
+class _FamilyAdapter(requests.adapters.HTTPAdapter):
+    """Binding to the wildcard address of one family makes every address of the other one fail to connect."""
+
+    def __init__(self, family):
+        self._source = ('0.0.0.0' if family == socket.AF_INET else '::', 0)
+        super().__init__()
+
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, source_address=self._source, **kwargs)
+
+
 def _quick_family_download(url, family, duration_sec=2.5, timeout=3.5):
     """Quick single-family HTTP download speed probe forcing AF_INET or AF_INET6."""
-    orig_getaddrinfo = socket.getaddrinfo
-
-    def _filtered_getaddrinfo(host, port, fam=0, typ=0, proto=0, flags=0):
-        return orig_getaddrinfo(host, port, family, typ, proto, flags)
+    session = requests.Session()
+    session.mount('https://', _FamilyAdapter(family))
+    session.mount('http://', _FamilyAdapter(family))
 
     start = time.perf_counter()
     total_bytes = 0
     try:
-        socket.getaddrinfo = _filtered_getaddrinfo
-        with requests.get(url, stream=True, timeout=timeout) as r:
+        with session.get(url, stream=True, timeout=timeout) as r:
             if r.status_code != 200:
                 return None
             for chunk in r.iter_content(chunk_size=65536):
@@ -333,7 +372,7 @@ def _quick_family_download(url, family, duration_sec=2.5, timeout=3.5):
     except Exception:
         return None
     finally:
-        socket.getaddrinfo = orig_getaddrinfo
+        session.close()
 
     elapsed = max(0.2, time.perf_counter() - start)
     return round((total_bytes * 8) / (elapsed * 1_000_000), 1) if total_bytes > 0 else 0.0

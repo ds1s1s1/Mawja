@@ -1,7 +1,11 @@
 """Offline unit tests for ds1_router_lock.services (benchmarks, diagnostics, watchdogs, windows_net)."""
 
+import socket
 import struct
+import threading
+import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest import mock
 
@@ -138,6 +142,76 @@ class ServicesWindowsNetAndWatchdogsTests(unittest.TestCase):
         self.assertTrue(watchdogs.check_band_guard_drift('tplink', fake_tp, '5', '00', [77, 78]))
         # No drift when exact match
         self.assertFalse(watchdogs.check_band_guard_drift('tplink', fake_tp, '4', '00', [77]))
+
+
+class MeasurementTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                try:
+                    while True:
+                        self.wfile.write(b'x' * 10000)
+                        time.sleep(0.01)
+                except OSError:
+                    pass
+
+            def do_POST(self):
+                left = int(self.headers['Content-Length'])
+                while left > 0:
+                    chunk = self.rfile.read(min(left, 65536))
+                    if not chunk:
+                        return
+                    left -= len(chunk)
+                self.send_response(200)
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+
+        cls.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        cls.server.daemon_threads = True
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.url = f'http://127.0.0.1:{cls.server.server_address[1]}/'
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def test_upload_counts_partly_sent_posts(self):
+        self.assertGreater(benchmarks.measure_upload_mbps(duration_sec=0.9, upload_url=self.url)['ul_mbps'], 1)
+
+    def test_family_probe_leaves_the_global_resolver_alone(self):
+        resolver = socket.getaddrinfo
+        seen = []
+        probe = threading.Thread(target=lambda: seen.append(
+            benchmarks._quick_family_download(self.url, socket.AF_INET, duration_sec=0.5)))
+        probe.start()
+        time.sleep(0.2)
+        self.assertIs(socket.getaddrinfo, resolver)
+        probe.join()
+        self.assertGreater(seen[0], 0)
+        # The server only listens on IPv4, so asking for IPv6 has to fail
+        self.assertIsNone(benchmarks._quick_family_download(self.url, socket.AF_INET6, duration_sec=0.5))
+
+    def test_mtu_is_found_to_the_byte(self):
+        def fake_ping(_host, timeout_ms, size, dont_fragment):
+            return 10.0 if size + 28 <= 1428 else None
+
+        with mock.patch.object(diagnostics, 'ping_once', side_effect=fake_ping):
+            self.assertEqual(diagnostics.probe_path_mtu('1.1.1.1')['mtu'], 1428)
+
+    def test_dns_goes_to_the_adapter_that_reaches_the_router(self):
+        cmds = []
+        with mock.patch.object(windows_net, 'adapter_index_towards', return_value=17), \
+                mock.patch.object(windows_net.subprocess, 'run',
+                                  side_effect=lambda cmd, **_kw: cmds.append(cmd) or SimpleNamespace(returncode=0)):
+            self.assertTrue(windows_net.apply_windows_dns('1.1.1.1', '1.0.0.1', '192.168.8.1'))
+        self.assertTrue(all('name=17' in c for c in cmds if 'dnsservers' in c))
 
 
 if __name__ == '__main__':

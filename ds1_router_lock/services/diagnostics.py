@@ -8,6 +8,8 @@ import socket
 import struct
 import subprocess
 
+from .ping import ping_once
+
 STUN_MAGIC_COOKIE = 0x2112A442
 STUN_BINDING_REQUEST = 0x0001
 STUN_ATTR_MAPPED_ADDR = 0x0001
@@ -141,25 +143,25 @@ def detect_stun_nat(
 
 
 def probe_path_mtu(host='1.1.1.1', candidates=(1500, 1492, 1450, 1400, 1360, 1280)):
-    """Probe effective Path MTU without fragmentation using Windows ping -f -l."""
-    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    """Find the largest packet that gets through unfragmented, to the byte."""
     tested = []
-    best_mtu = None
-    for mtu in candidates:
+
+    def passes(mtu):
         payload = max(68, int(mtu) - 28)
-        ok = False
-        try:
-            res = subprocess.run(
-                ['ping', '-n', '1', '-f', '-l', str(payload), '-w', '1200', str(host)],
-                capture_output=True, text=True, creationflags=flags, timeout=2.5,
-            )
-            out = ((res.stdout or '') + (res.stderr or '')).lower()
-            ok = res.returncode == 0 and 'fragment' not in out and '100%' not in out
-        except (OSError, subprocess.SubprocessError):
-            ok = False
+        # Two tries, so one lost packet does not look like a smaller MTU
+        ok = any(ping_once(host, timeout_ms=1200, size=payload, dont_fragment=True) is not None for _ in range(2))
         tested.append({'mtu': int(mtu), 'payload': payload, 'ok': ok})
-        if ok and best_mtu is None:
-            best_mtu = int(mtu)
+        return ok
+
+    best_mtu = next((int(mtu) for mtu in candidates if passes(mtu)), None)
+    if best_mtu and best_mtu != candidates[0]:
+        too_big = candidates[candidates.index(best_mtu) - 1]
+        while too_big - best_mtu > 1:
+            middle = (too_big + best_mtu) // 2
+            if passes(middle):
+                best_mtu = middle
+            else:
+                too_big = middle
     return {
         'host': str(host),
         'mtu': best_mtu,

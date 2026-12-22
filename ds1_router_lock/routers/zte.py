@@ -2,17 +2,48 @@
 
 import base64
 import hashlib
+import threading
 import time
 
 import requests
 
 from ..i18n import tr
+from ..signal_utils import hex_to_band_numbers
+
+ALL_LTE_BANDS = '0xA3E2AB0908DF'
+ALL_NR_BANDS = (1, 2, 3, 5, 7, 8, 20, 28, 38, 41, 50, 51, 66, 70, 71, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84)
+
+SIGNAL_FIELDS = (
+    'network_type,network_provider,rmcc,rmnc,mdm_mcc,mdm_mnc,'
+    'lte_ca_pcell_band,lte_ca_scell_band,lte_multi_ca_scell_info,'
+    'cell_id,lte_pci,wan_active_channel,lte_earfcn,lte_rsrp,lte_rsrq,lte_snr,lte_sinr,'
+    'Z5g_rsrp,Z5g_rsrq,Z5g_SINR,Z5g_sinr,nr5g_action_band,nr5g_pci,nr5g_action_channel,'
+    'realtime_rx_thrpt,realtime_tx_thrpt,monthly_rx_bytes,monthly_tx_bytes'
+)
+BEARER_BY_MODE = {'00': 'WL_AND_5G', '03': 'Only_LTE', '08': 'Only_5G'}
+
+
+class ZTEError(Exception):
+    pass
+
+
+class ZTEAuthError(ZTEError):
+    """The router refused the password. Trying again only burns login attempts."""
+
+
+def _first(data, *names):
+    for name in names:
+        value = str(data.get(name) or '').strip()
+        if value and value not in ('--', 'null'):
+            return value
+    return ''
 
 
 class ZTEController:
-    def __init__(self, ip, password):
+    def __init__(self, ip, password, log_callback=None):
         self.ip = ip
         self.password = password
+        self.log_cb = log_callback
         self.base_url = f'http://{ip}'
         self.get_url = f'{self.base_url}/goform/goform_get_cmd_process'
         self.set_url = f'{self.base_url}/goform/goform_set_cmd_process'
@@ -22,55 +53,88 @@ class ZTEController:
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
             'X-Requested-With': 'XMLHttpRequest',
         }
+        self._lock = threading.RLock()
 
-    @staticmethod
-    def _stamp():
-        return str(int(time.time() * 1000))
+    # ---------------------------------------------------------------- transport
 
-    def _post(self, data, timeout=5):
-        return self.session.post(self.set_url, data={'isTest': 'false', **data}, headers=self.headers, timeout=timeout)
+    def _get(self, cmd, timeout=5, **extra):
+        params = {'isTest': 'false', 'cmd': cmd, '_': str(int(time.time() * 1000)), **extra}
+        if ',' in cmd:
+            params['multi_data'] = '1'
+        data = self.session.get(self.get_url, params=params, headers=self.headers, timeout=timeout).json()
+        return data if isinstance(data, dict) else {}
 
-    def _try_login(self):
+    def _post(self, fields, timeout=5):
+        """Send one command and return the router's result word."""
+        r = self.session.post(self.set_url, data={'isTest': 'false', **fields}, headers=self.headers, timeout=timeout)
         try:
-            self.login()
-        except Exception:
-            pass
+            return str(r.json().get('result', '')).lower()
+        except (ValueError, AttributeError):
+            return ''
+
+    def _token(self):
+        """AD value the firmware wants on every write. It is built from a one-time RD, so never reuse it."""
+        info = self._get('wa_inner_version,cr_version,RD')
+        version = str(info.get('wa_inner_version') or '')
+        if 'MC888' in version or 'MC889' in version:
+            digest = lambda text: hashlib.sha256(text.encode()).hexdigest().upper()
+        else:
+            digest = lambda text: hashlib.md5(text.encode()).hexdigest()
+        return digest(digest(version + str(info.get('cr_version') or '')) + str(info.get('RD') or ''))
 
     def login(self):
-        # Newer firmware hashes the password with a one-time LD value,
-        # older firmware takes it base64 encoded.
-        try:
-            r = self.session.get(self.get_url, params={'isTest': 'false', 'cmd': 'LD', '_': self._stamp()},
-                                 headers=self.headers, timeout=5)
-            ld = r.json().get('LD', '')
-        except Exception:
-            ld = ''
-
-        if ld:
-            first = hashlib.sha256(self.password.encode()).hexdigest().upper()
-            hashed = hashlib.sha256((first + ld).encode()).hexdigest().upper()
-            if '"result":"0"' in self._post({'goformId': 'LOGIN', 'password': hashed}).text:
+        with self._lock:
+            # Newer firmware hashes the password with a one-time LD value,
+            # older firmware takes it base64 encoded.
+            try:
+                ld = str(self._get('LD').get('LD') or '').upper()
+            except ValueError:
+                ld = ''
+            if ld:
+                first = hashlib.sha256(self.password.encode()).hexdigest().upper()
+                secret = hashlib.sha256((first + ld).encode()).hexdigest().upper()
+            else:
+                secret = base64.b64encode(self.password.encode()).decode()
+            if self._post({'goformId': 'LOGIN', 'password': secret}) == '0':
                 return True
+            raise ZTEAuthError(tr('ZTE login failed. Check the password.'))
 
-        encoded = base64.b64encode(self.password.encode()).decode()
-        if '"result":"0"' in self._post({'goformId': 'LOGIN', 'password': encoded}).text:
-            return True
-        raise Exception(tr('ZTE login failed. Check the password.'))
+    def _ensure_login(self):
+        # shortcut: firmware that does not know "loginfo" logs in before every write, cache it if that turns out slow
+        if str(self._get('loginfo').get('loginfo') or '').lower() != 'ok':
+            self.login()
+
+    def _write(self, *goform_ids, timeout=8, **fields):
+        """Run the first command name this firmware accepts. Names differ between models."""
+        with self._lock:
+            self._ensure_login()
+            for goform_id in goform_ids:
+                if self._post({'goformId': goform_id, **fields, 'AD': self._token()}, timeout) in ('success', '0'):
+                    return goform_id
+        raise ZTEError(tr('The ZTE router refused the command ({command}).', command=goform_ids[0]))
+
+    def _read(self, cmd, probe, **extra):
+        """Read fields, logging in again when the ones in probe come back blank."""
+        with self._lock:
+            data = self._get(cmd, **extra)
+            if not _first(data, *probe):
+                self._ensure_login()
+                data = self._get(cmd, **extra)
+            return data
+
+    # ---------------------------------------------------------------- signal
 
     def get_signal(self):
-        cmds = (
-            'network_type,lte_ca_pcell_band,lte_ca_scell_band,lte_multi_ca_scell_info,'
-            'cell_id,lte_pci,lte_earfcn,lte_rsrp,lte_rsrq,lte_sinr,'
-            'Z5g_rsrp,Z5g_sinr,nr5g_action_band,nr5g_pci,nr5g_action_channel,wan_lte_ca'
-        )
-        r = self.session.get(self.get_url, params={'isTest': 'false', 'multi_data': '1', 'cmd': cmds, '_': self._stamp()},
-                             headers=self.headers, timeout=5)
-        data = r.json()
+        data = self._read(SIGNAL_FIELDS, ('lte_rsrp', 'Z5g_rsrp', 'lte_ca_pcell_band'))
 
-        pcell = str(data.get('lte_ca_pcell_band', '')).replace('B', '').replace('b', '').strip()
-        scell = data.get('lte_ca_scell_band', '')
-        multi_ca = data.get('lte_multi_ca_scell_info', '')
-        nr_band = data.get('nr5g_action_band', '')
+        def unit(suffix, *names):
+            value = _first(data, *names)
+            return f'{value}{suffix}' if value else '--'
+
+        pcell = _first(data, 'lte_ca_pcell_band').upper().replace('B', '')
+        scell = _first(data, 'lte_ca_scell_band')
+        multi_ca = _first(data, 'lte_multi_ca_scell_info')
+        nr_band = _first(data, 'nr5g_action_band').lower().replace('n', '')
 
         bands = f'B{pcell}' if pcell else 'Auto'
         if scell:
@@ -78,123 +142,167 @@ class ZTEController:
         elif multi_ca:
             bands += f' + CA({multi_ca})'
         if nr_band:
-            bands += f' + 5G({nr_band})'
+            bands += f' + n{nr_band}'
 
+        total = sum(int(data[k]) for k in ('monthly_rx_bytes', 'monthly_tx_bytes') if str(data.get(k) or '').isdigit())
+        mcc = _first(data, 'rmcc', 'mdm_mcc')
+        mnc = _first(data, 'rmnc', 'mdm_mnc')
         return {
             'band': bands,
             'primary_b': pcell,
-            'mode': data.get('network_type', '5G/4G'),
-            'cell_id': str(data.get('cell_id', '--')),
-            'pci': str(data.get('lte_pci') or data.get('nr5g_pci') or '--'),
-            'earfcn': str(data.get('lte_earfcn') or data.get('nr5g_action_channel') or '--'),
-            'locked_hex': 'ZTE Mask',
-            'rsrp_4g': f"{data.get('lte_rsrp', '--')}dBm",
-            'rsrq_4g': f"{data.get('lte_rsrq', '--')}dB",
-            'sinr_4g': f"{data.get('lte_sinr', '--')}dB",
-            'rsrp_5g': f"{data.get('Z5g_rsrp', '--')}dBm",
-            'sinr_5g': f"{data.get('Z5g_sinr', '--')}dB",
+            'mode': _first(data, 'network_type') or '5G/4G',
+            'cell_id': _first(data, 'cell_id') or '--',
+            'pci': _first(data, 'lte_pci', 'nr5g_pci') or '--',
+            'earfcn': _first(data, 'lte_earfcn', 'wan_active_channel', 'nr5g_action_channel') or '--',
+            'rsrp_4g': unit('dBm', 'lte_rsrp'),
+            'rsrq_4g': unit('dB', 'lte_rsrq'),
+            'sinr_4g': unit('dB', 'lte_snr', 'lte_sinr'),
+            'rsrp_5g': unit('dBm', 'Z5g_rsrp'),
+            'rsrq_5g': unit('dB', 'Z5g_rsrq'),
+            'sinr_5g': unit('dB', 'Z5g_SINR', 'Z5g_sinr'),
+            'rx_speed': _first(data, 'realtime_rx_thrpt') or None,
+            'tx_speed': _first(data, 'realtime_tx_thrpt') or None,
+            'total_statistics': total or None,
+            'isp_name': _first(data, 'network_provider'),
+            'plmn': mcc + mnc,
+        }
+
+    # ---------------------------------------------------------------- bands and cells
+
+    def get_band_lock(self):
+        """Current lock, or None when this firmware does not report it."""
+        data = self._read('lte_band_lock,nr5g_nsa_band_lock,nr5g_sa_band_lock,BearerPreference', ('lte_band_lock',))
+        raw = _first(data, 'lte_band_lock')
+        try:
+            mask = int(raw, 16)
+        except ValueError:
+            return None
+        nr = _first(data, 'nr5g_nsa_band_lock', 'nr5g_sa_band_lock').replace('+', ',')
+        nr_bands = sorted({int(b) for b in nr.split(',') if b.strip().isdigit()})
+        bearer = _first(data, 'BearerPreference')
+        return {
+            'lte_hex': 'AUTO' if mask in (0, int(ALL_LTE_BANDS, 16)) else f'{mask:X}',
+            'mode': next((m for m, name in BEARER_BY_MODE.items() if name == bearer), '00'),
+            # A long list is the firmware's "everything allowed", not a lock
+            'nr_bands': nr_bands if len(nr_bands) <= 8 else [],
         }
 
     def apply_band(self, lte_hex, mode='00', nr_bands_list=None):
-        self._try_login()
-        clean_hex = str(lte_hex).replace('0x', '').replace('0X', '').strip()
-        mask = '0xA3E2AB0908DF' if clean_hex.upper() == 'AUTO' else f'0x{clean_hex}'
-        bearer = 'WL_AND_5G' if mode == '00' else ('Only_LTE' if mode == '03' else 'Only_5G')
-
-        self._post({'goformId': 'SET_BEARER_PREFERENCE', 'BearerPreference': bearer})
-        time.sleep(0.5)
-        payload = {'goformId': 'WAN_PERFORM_LTE_BAND_LOCK', 'lte_band_lock': mask}
-        res = self._post(payload)
-        if 'success' not in res.text.lower() and '"result":"0"' not in res.text:
-            payload['goformId'] = 'SET_LTE_BAND_LOCK'
-            self._post(payload)
-
-        if nr_bands_list:
-            nr_str = ','.join(str(b) for b in nr_bands_list)
-            for cmd in ('WAN_PERFORM_NR5G_BAND_LOCK', 'SET_NR5G_BAND_LOCK'):
-                self._post({'goformId': cmd, 'nr5g_band_mask': nr_str}, timeout=4)
+        clean_hex = str(lte_hex).upper().replace('0X', '').strip()
+        is_auto = clean_hex == 'AUTO'
+        mask = ALL_LTE_BANDS if is_auto else f'0x{clean_hex}'
+        if not is_auto and not hex_to_band_numbers(clean_hex):
+            raise ZTEError(tr('Unknown preset. Pick one from the list.'))
+        with self._lock:
+            self._write('SET_BEARER_PREFERENCE', BearerPreference=BEARER_BY_MODE.get(str(mode), 'WL_AND_5G'))
+            time.sleep(0.5)
+            self._write('BAND_SELECT', 'WAN_PERFORM_LTE_BAND_LOCK', 'SET_LTE_BAND_LOCK',
+                        is_gw_band='0', gw_band_mask='0', is_lte_band='1', lte_band_mask=mask, lte_band_lock=mask)
+            nr_bands = sorted(int(b) for b in nr_bands_list or ()) or (ALL_NR_BANDS if is_auto else ())
+            if nr_bands:
+                self._write('WAN_PERFORM_NR5G_BAND_LOCK', 'SET_NR5G_BAND_LOCK',
+                            nr5g_band_mask=','.join(str(b) for b in nr_bands))
 
     def lock_sector_pci(self, pci, earfcn, enable=True):
-        self._try_login()
-        # The command name differs between firmwares, so send all of them
-        for cmd in ('WAN_PERFORM_CELL_LOCK', 'SET_CELL_LOCK', 'LTE_LOCK_CELL_SET'):
-            if enable:
-                data = {'goformId': cmd, 'cell_lock_enable': '1', 'lte_pci_lock': str(pci),
-                        'lte_earfcn_lock': str(earfcn), 'pci': str(pci), 'earfcn': str(earfcn)}
-            else:
-                data = {'goformId': cmd, 'cell_lock_enable': '0', 'lte_pci_lock': '0', 'lte_earfcn_lock': '0'}
-            self._post(data, timeout=4)
+        pci, earfcn = (str(pci), str(earfcn)) if enable else ('0', '0')
+        self._write('LTE_LOCK_CELL_SET', 'WAN_PERFORM_CELL_LOCK', 'SET_CELL_LOCK',
+                    cell_lock_enable='1' if enable else '0', lte_pci_lock=pci, lte_earfcn_lock=earfcn)
 
     def reattach_wan(self):
-        self._try_login()
-        try:
-            self._post({'goformId': 'DISCONNECT_NETWORK', 'notCallback': 'true'}, timeout=4)
+        with self._lock:
+            self._write('DISCONNECT_NETWORK', notCallback='true')
             time.sleep(1.2)
-            self._post({'goformId': 'CONNECT_NETWORK', 'notCallback': 'true'}, timeout=4)
-        except Exception:
-            pass
+            self._write('CONNECT_NETWORK', notCallback='true')
+
+    def wait_for_attach(self, *, require_nr=False, timeout=15.0, poll_interval=1.0):
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        while True:
+            data = self._read('ppp_status,Z5g_rsrp', ('ppp_status',))
+            state = _first(data, 'ppp_status').lower()
+            # An empty state means this firmware does not report it, which is not proof of a failed lock
+            connected = not state or (state.endswith('connected') and 'dis' not in state)
+            nr_attached = bool(_first(data, 'Z5g_rsrp'))
+            if (connected and (not require_nr or nr_attached)) or time.monotonic() >= deadline:
+                return {'connected': connected, 'connect_status': state, 'nr_attached': nr_attached}
+            time.sleep(poll_interval)
 
     def set_antenna_mode(self, mode_val):
-        self._try_login()
-        for cmd in ('SET_ANTENNA_MODE', 'WAN_SET_ANTENNA_MODE'):
-            try:
-                self._post({'goformId': cmd, 'antenna_mode': str(mode_val)}, timeout=4)
-            except Exception:
-                pass
+        self._write('SET_ANTENNA_MODE', 'WAN_SET_ANTENNA_MODE', antenna_mode=str(mode_val))
 
     def set_dmz_upnp(self, pc_ip, enable=True):
-        self._try_login()
         flag = '1' if enable else '0'
-        self._post({'goformId': 'DMZ_SETTING', 'dmz_enabled': flag, 'dmz_ip': pc_ip}, timeout=4)
-        self._post({'goformId': 'UPNP_SETTING', 'upnp_setting_option': flag}, timeout=4)
-
-    def get_sms_list(self):
-        self._try_login()
-        messages = []
-        try:
-            r = self.session.get(
-                self.get_url,
-                params={'isTest': 'false', 'cmd': 'sms_data_total', 'page': '0', 'data_per_page': '15',
-                        'mem_store': '1', 'tags': '10', 'order_by': 'order by id desc', '_': self._stamp()},
-                headers=self.headers, timeout=5,
-            )
-            for m in r.json().get('messages', []):
-                content = m.get('content', '')
-                try:
-                    content = bytes.fromhex(content).decode('utf-16-be', errors='ignore')
-                except ValueError:
-                    pass
-                messages.append({'phone': m.get('number', 'Unknown'), 'date': m.get('date', ''), 'content': content})
-        except Exception:
-            pass
-        return messages
+        with self._lock:
+            self._write('DMZ_SETTING', dmz_enabled=flag, dmz_ip=pc_ip)
+            self._write('UPNP_SETTING', upnp_setting_option=flag)
 
     def reboot(self):
-        self._post({'goformId': 'REBOOT_DEVICE'})
+        with self._lock:
+            self._ensure_login()
+            try:
+                self._post({'goformId': 'REBOOT_DEVICE', 'AD': self._token()})
+            except requests.RequestException:
+                pass  # it can drop the connection before answering
+
+    def get_devices(self):
+        data = self._read('station_list,lan_station_list', ('station_list', 'lan_station_list'))
+        rows = []
+        for key, link in (('station_list', 'wifi'), ('lan_station_list', 'lan')):
+            for item in data.get(key) or []:
+                if isinstance(item, dict):
+                    rows.append({'name': _first(item, 'hostname', 'host_name'), 'ip': _first(item, 'ip_addr'),
+                                 'mac': _first(item, 'mac_addr'), 'link': link})
+        return rows
+
+    # ---------------------------------------------------------------- SMS
+
+    def get_sms_list(self):
+        with self._lock:
+            self._ensure_login()
+            data = self._get('sms_data_total', page='0', data_per_page='50', mem_store='1', tags='10',
+                             order_by='order by id desc')
+        messages = []
+        for m in data.get('messages') or []:
+            content = str(m.get('content') or '')
+            try:
+                content = bytes.fromhex(content).decode('utf-16-be', errors='ignore')
+            except ValueError:
+                pass
+            date = str(m.get('date') or '')
+            parts = date.split(',')
+            if len(parts) >= 6:
+                date = '20{}-{}-{} {}:{}:{}'.format(*parts[:6])
+            messages.append({'id': str(m.get('id') or ''), 'phone': m.get('number') or 'Unknown', 'date': date,
+                             'content': content, 'unread': str(m.get('tag')) == '1'})
+        return messages
+
+    def send_sms(self, phone, content):
+        offset = -time.timezone // 3600
+        self._write(
+            'SEND_SMS', timeout=20, notCallback='true', Number=str(phone),
+            sms_time=time.strftime('%y;%m;%d;%H;%M;%S;') + f'{offset:+d}',
+            MessageBody=str(content).encode('utf-16-be').hex().upper(), ID='-1',
+            encode_type='GSM7_default' if str(content).isascii() else 'UNICODE',
+        )
+
+    def delete_sms(self, sms_id):
+        self._write('DELETE_SMS', msg_id=f'{sms_id};', notCallback='true')
+
+    # ---------------------------------------------------------------- SIM PIN
 
     def get_pin_status(self):
-        self._try_login()
-        try:
-            r = self.session.get(
-                self.get_url,
-                params={'isTest': 'false', 'cmd': 'pin_status,pinnumber,puknumber,modem_main_state',
-                        'multi_data': '1', '_': self._stamp()},
-                headers=self.headers, timeout=5,
-            )
-            return r.json()
-        except Exception:
-            return {}
+        return self._read('pin_status,pinnumber,puknumber,modem_main_state', ('modem_main_state', 'pin_status'))
+
+    def _pin_write(self, goform_id, **fields):
+        # A refused PIN must come back as False, never be retried
+        with self._lock:
+            self._ensure_login()
+            return self._post({'goformId': goform_id, **fields, 'AD': self._token()}) in ('success', '0')
 
     def enter_pin(self, pin):
-        self._try_login()
-        res = self._post({'goformId': 'ENTER_PIN', 'PinNumber': str(pin)})
-        return '"result":"success"' in res.text.lower() or '"result":"0"' in res.text
+        return self._pin_write('ENTER_PIN', PinNumber=str(pin))
 
     def enter_puk(self, puk, new_pin):
-        self._try_login()
-        res = self._post({'goformId': 'ENTER_PUK', 'PUKNumber': str(puk), 'PinNumber': str(new_pin)})
-        return '"result":"success"' in res.text.lower() or '"result":"0"' in res.text
+        return self._pin_write('ENTER_PUK', PUKNumber=str(puk), PinNumber=str(new_pin))
 
     def set_pin_autosave(self, pin, enable=True):
-        self._try_login()
-        self._post({'goformId': 'SET_PIN_SAVE', 'PinNumber': str(pin), 'pin_save_flag': '1' if enable else '0'})
+        return self._pin_write('SET_PIN_SAVE', PinNumber=str(pin), pin_save_flag='1' if enable else '0')

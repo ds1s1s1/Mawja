@@ -38,7 +38,7 @@ def hex_to_band_numbers(lte_hex):
         value = int(str(lte_hex).strip().upper().replace('0X', ''), 16)
     except ValueError:
         return []
-    return [band for band in range(1, 65) if value & (1 << (band - 1))]
+    return [band for band in range(1, value.bit_length() + 1) if value & (1 << (band - 1))]
 
 
 def local_ip_towards(router_ip='192.168.1.1'):

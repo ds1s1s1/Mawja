@@ -35,6 +35,19 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(loaded['Home']['sim_pin'], '1234')
         self.assertTrue(loaded['Home']['auto_pin'])
 
+    def test_a_half_written_file_falls_back_to_the_previous_save(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'settings.json')
+            with mock.patch.object(storage, 'SETTINGS_FILE', path):
+                storage.save_settings({'language': 'ar'})
+                storage.save_settings({'language': 'es'})
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write('{"language": "e')
+                self.assertEqual(storage.load_settings(), {'language': 'ar'})
+                # Saving again must not replace the good backup with the damaged file
+                storage.save_settings({'language': 'en'})
+                self.assertEqual(storage._read_json(path + '.bak'), {'language': 'ar'})
+
     def test_seamless_migration_from_legacy_ds1_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             legacy_profiles = os.path.join(tmp, 'DS1 Router Lock', 'profiles.json')

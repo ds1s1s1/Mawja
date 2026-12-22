@@ -544,13 +544,31 @@ class TPLinkWriteOperationsTests(unittest.TestCase):
 
     def test_sms_uses_ex_methods_and_rejects_crlf(self):
         ctrl, router, _ = self._controller_with_handler(None)
-        router.inbox = [SimpleNamespace(sender='900', content='Balance OK', received_at=datetime(2026, 1, 1, 12, 0))]
+        router.inbox = [SimpleNamespace(id=4, sender='900', content='Balance OK', unread=True,
+                                        received_at=datetime(2026, 1, 1, 12, 0))]
         msgs = ctrl.get_sms_list()
-        self.assertEqual(msgs, [{'phone': '900', 'date': '2026-01-01 12:00:00', 'content': 'Balance OK'}])
+        self.assertEqual(msgs, [{'id': '4', 'phone': '900', 'date': '2026-01-01 12:00:00', 'content': 'Balance OK',
+                                 'unread': True}])
+        router.delete_sms = lambda sms: router.inbox.remove(sms)
+        ctrl.delete_sms('4')
+        self.assertEqual(router.inbox, [])
+        with self.assertRaises(tp.TPLinkError):
+            ctrl.delete_sms('4')
         self.assertTrue(ctrl.send_sms('900', '2220'))
         self.assertEqual(router.sent_sms, [('900', '2220')])
         with self.assertRaises(ValueError):
             ctrl.send_sms('900\r\nBAD', 'hi')
+
+    def test_devices_skip_the_inactive_ones(self):
+        from tplinkrouterc6u.common.package_enum import Connection
+        ctrl, router, _ = self._controller_with_handler(None)
+        device = lambda kind, name, active: SimpleNamespace(
+            type=kind, hostname=name, ipaddr='192.168.1.9', macaddr='AA', active=active)
+        router.get_status = lambda: SimpleNamespace(devices=[
+            device(Connection.HOST_5G, 'phone', True), device(Connection.WIRED, 'pc', True),
+            device(Connection.HOST_2G, 'gone', False)])
+        self.assertEqual([(d['name'], d['link'], d['band']) for d in ctrl.get_devices()],
+                         [('phone', 'wifi', '5 GHz'), ('pc', 'lan', '')])
 
 
 class AppHonestGuardsTests(unittest.TestCase):

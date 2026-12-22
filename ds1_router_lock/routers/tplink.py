@@ -1630,11 +1630,48 @@ class TPLinkController:
             messages = []
             for m in router.get_sms() or []:
                 messages.append({
+                    'id': str(getattr(m, 'id', '')),
                     'phone': getattr(m, 'sender', 'Unknown'),
                     'date': str(getattr(m, 'received_at', '')),
                     'content': getattr(m, 'content', getattr(m, 'message', '')),
+                    'unread': bool(getattr(m, 'unread', False)),
                 })
             return messages
+
+        return self._with_session(_op)
+
+    def _sms_op(self, method, sms_id):
+        def _op(router):
+            if not hasattr(router, method):
+                raise TPLinkError('SMS changes are not supported by this TP-Link client.')
+            sms = next((m for m in router.get_sms() or [] if str(m.id) == str(sms_id)), None)
+            if sms is None:
+                raise TPLinkError(tr('That message is no longer on the router.'))
+            getattr(router, method)(sms)
+            return True
+
+        return self._with_session(_op)
+
+    def delete_sms(self, sms_id):
+        return self._sms_op('delete_sms', sms_id)
+
+    def mark_sms_read(self, sms_id):
+        return self._sms_op('set_sms_read', sms_id)
+
+    def get_devices(self):
+        """Devices the router lists as connected right now."""
+        def _op(router):
+            rows = []
+            for d in router.get_status().devices:
+                if not d.active:
+                    continue
+                kind = str(getattr(d.type, 'value', d.type))
+                wired = 'wired' in kind.lower()
+                band = '' if wired else next((b for b in ('2', '5', '6') if f'{b}g' in kind.lower()), '')
+                rows.append({'name': d.hostname or '', 'ip': d.ipaddr, 'mac': d.macaddr,
+                             'link': 'lan' if wired else 'wifi',
+                             'band': {'2': '2.4 GHz', '5': '5 GHz', '6': '6 GHz'}.get(band, '')})
+            return rows
 
         return self._with_session(_op)
 

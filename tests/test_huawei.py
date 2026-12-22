@@ -604,5 +604,73 @@ class HuaweiControlsAndHonestGuardsTests(unittest.TestCase):
         })
 
 
+class RealLibraryCallTests(unittest.TestCase):
+    """Drive the real huawei-lte-api classes, so a wrong argument type fails here and not on a router."""
+
+    def _controller(self, replies):
+        from huawei_lte_api.api.Lan import Lan
+        from huawei_lte_api.api.Sms import Sms
+        from huawei_lte_api.api.Ussd import Ussd
+        sent = []
+
+        class Session(FakeConnection):
+            def get(self, endpoint):
+                reply = replies.get(endpoint, {})
+                if isinstance(reply, Exception):
+                    raise reply
+                return reply
+
+            def post_get(self, endpoint, data=None):
+                sent.append((endpoint, data))
+                return self.get(endpoint)
+
+            def post_set(self, endpoint, data=None):
+                sent.append((endpoint, data))
+                return 'OK'
+
+        def client(conn):
+            return SimpleNamespace(sms=Sms(conn), ussd=Ussd(conn), lan=Lan(conn))
+
+        ctrl = hw.HuaweiController('192.168.8.1', 'pw', connection_factory=Session, client_factory=client)
+        return ctrl, sent
+
+    def test_sms_read_delete_and_mark_read(self):
+        message = {'Index': '40001', 'Phone': '900', 'Date': '2026-12-22 10:00:00', 'Content': 'hi', 'Smstat': '0'}
+        ctrl, sent = self._controller({'sms/sms-list': {'Messages': {'Message': message}}})
+        self.assertEqual(ctrl.get_sms_list(), [
+            {'id': '40001', 'phone': '900', 'date': '2026-12-22 10:00:00', 'content': 'hi', 'unread': True}])
+        ctrl.delete_sms('40001')
+        ctrl.mark_sms_read('40001')
+        self.assertEqual(sent[1:], [('sms/delete-sms', {'Index': 40001}), ('sms/set-read', {'Index': 40001})])
+
+    def test_sms_falls_back_to_the_contact_list(self):
+        thread = {'Index': '7', 'Phone': '900', 'Date': 'd', 'Content': 'last', 'Smstat': '1'}
+        ctrl, _ = self._controller({
+            'sms/sms-list': FakeHiLinkError('100005: format', '100005'),
+            'sms/sms-list-contact': {'messages': {'message': [thread]}},
+        })
+        self.assertEqual([m['content'] for m in ctrl.get_sms_list()], ['last'])
+
+    def test_devices_ussd_and_traffic(self):
+        ctrl, _ = self._controller({
+            'lan/HostInfo': {'Hosts': {'Host': [
+                {'HostName': 'PC', 'IpAddress': '192.168.8.10', 'MacAddress': 'AA', 'Active': '1', 'InterfaceType': 'Ethernet'},
+                {'HostName': 'old', 'IpAddress': '192.168.8.11', 'MacAddress': 'BB', 'Active': '0'}]}},
+            'ussd/get': {'content': 'Balance 5 SAR'},
+            'monitoring/traffic-statistics': {'CurrentDownloadRate': '1500', 'CurrentUploadRate': '20',
+                                              'TotalDownload': '1000', 'TotalUpload': '24'},
+        })
+        self.assertEqual(ctrl.get_devices(), [{'name': 'PC', 'ip': '192.168.8.10', 'mac': 'AA', 'link': 'lan'}])
+        self.assertEqual(ctrl.send_ussd('*166#', poll_interval=0), 'Balance 5 SAR')
+        self.assertEqual(ctrl.get_traffic(), {'rx_speed': '1500', 'tx_speed': '20', 'total_statistics': 1024})
+
+    def test_lock_state_treats_the_model_mask_as_auto(self):
+        ctrl, _ = self._controller({'net/net-mode': {'NetworkMode': '00', 'LTEBand': '7A0080800D5'}})
+        ctrl.auto_hex = '7a0080800d5'
+        self.assertEqual(ctrl.get_band_lock(), {'lte_hex': 'AUTO', 'mode': '00', 'nr_bands': []})
+        ctrl, _ = self._controller({'net/net-mode': {'NetworkMode': '03', 'LTEBand': '5', 'NRBand': '20000000000000000000'}})
+        self.assertEqual(ctrl.get_band_lock(), {'lte_hex': '5', 'mode': '03', 'nr_bands': [78]})
+
+
 if __name__ == '__main__':
     unittest.main()
