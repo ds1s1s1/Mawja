@@ -95,9 +95,16 @@ declare global {
   }
 }
 
-export async function waitForPyWebView(timeoutMs = 2400): Promise<{ api: PyWebViewApi | null; demo: boolean }> {
-  if (window.pywebview?.api) {
-    return { api: window.pywebview.api, demo: false };
+/** pywebview creates `api` empty and fills it a moment later. Calling it in between fails for good. */
+export function getApi(): PyWebViewApi | null {
+  const api = window.pywebview?.api;
+  return typeof api?.get_bootstrap === 'function' ? api : null;
+}
+
+export async function waitForPyWebView(timeoutMs = 20000): Promise<{ api: PyWebViewApi | null; demo: boolean }> {
+  const present = getApi();
+  if (present) {
+    return { api: present, demo: false };
   }
 
   // Strictly dev-only mock harness (tree-shaken out of production Vite build)
@@ -111,9 +118,9 @@ export async function waitForPyWebView(timeoutMs = 2400): Promise<{ api: PyWebVi
       clearTimeout(timer);
       resolve(api);
     };
-    const onReady = () => done(window.pywebview?.api ?? null);
+    const onReady = () => done(getApi());
     window.addEventListener('pywebviewready', onReady, { once: true });
-    const timer = window.setTimeout(() => done(window.pywebview?.api ?? null), devTimeout);
+    const timer = window.setTimeout(() => done(getApi()), devTimeout);
   });
 
   if (realApi) {
@@ -127,8 +134,4 @@ export async function waitForPyWebView(timeoutMs = 2400): Promise<{ api: PyWebVi
   }
 
   return { api: null, demo: false };
-}
-
-export function getApi(): PyWebViewApi | null {
-  return window.pywebview?.api ?? null;
 }
