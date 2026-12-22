@@ -54,8 +54,8 @@ void main() {
       }
     });
 
-    test('Catalog: 20 models, 14 Saudi presets, 10 LTE + 8 NR bands', () {
-      expect(supportedRouterModels.length, 20);
+    test('Catalog: 21 models, 14 Saudi presets, 10 LTE + 8 NR bands', () {
+      expect(supportedRouterModels.length, 21);
       expect(supportedRouterModels.map((m) => m.brand).toSet(), {'TP-Link', 'Brovi', 'Huawei', 'ZTE'});
       expect(saudiBandPresets.length, 14);
       expect(saudiBandPresets.first.label, 'B3 + n77 + n78');

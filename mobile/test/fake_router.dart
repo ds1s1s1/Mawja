@@ -45,6 +45,7 @@ UnifiedSignal fakeSignal({String band = 'B3', String rsrp5g = '--'}) => UnifiedS
 class FakeRouter implements RouterController {
   BandLock? lock = const BandLock();
   bool attached = true;
+  bool locksNr = true;
   Exception? applyError;
   Exception? readError;
   UnifiedSignal signal = fakeSignal();
@@ -87,10 +88,10 @@ class FakeRouter implements RouterController {
   @override
   Future<bool> applyBands({required String lteHex, List<int> nrBands = const [], String mode = '00'}) async {
     if (applyError case final e?) throw e;
-    final next = BandLock(lteHex: lteHex, nrBands: nrBands, mode: mode);
+    final next = BandLock(lteHex: lteHex, nrBands: locksNr ? nrBands : const [], mode: mode);
     applied.add(next);
     if (lock != null) lock = next;
-    return true;
+    return locksNr || nrBands.isEmpty;
   }
 
   @override

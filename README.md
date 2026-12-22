@@ -73,7 +73,7 @@ There is also a [phone version](mobile) for Android and iOS, built with Flutter.
 | --- | --- | --- |
 | TP-Link | Archer NX600, NX200 / NX210, NX510v, Deco X50-5G, MR600 / MR400 | `192.168.1.1` |
 | Brovi | H155-383, H153-381, H155-381, H155-382, H158-381 | `192.168.8.1` |
-| Huawei | H122-373 (CPE Pro 2), H112-370 / H112-372 (CPE Pro), H312-371, B818-263, B628 / B535 / B715 | `192.168.8.1` |
+| Huawei | H138-380 (CPE Pro 3), H122-373 (CPE Pro 2), H112-370 / H112-372 (CPE Pro), H312-371, B818-263, B628 / B535 / B715 | `192.168.8.1` |
 | ZTE | MC801A, MC888 / MC888 Pro, MC889, MU5001 / MU5120 | `192.168.0.1` |
 
 Not every feature is available on every model, and the app hides or disables what your router can't do:
@@ -85,6 +85,8 @@ Not every feature is available on every model, and the app hides or disables wha
 | Cell lock | no | if the firmware allows it | yes |
 | USSD | no | yes | no |
 | SIM PIN/PUK, DMZ/UPnP | no | yes | no |
+
+On Huawei and Brovi the app asks the router which kind of lock its firmware has. Newer firmware can lock 4G bands, 5G bands and cells. Older firmware can lock 4G bands only, and the app tells you when 5G bands were left out.
 
 The Huawei and ZTE parts follow the public protocol work of other projects and haven't been tried on every model in the list. If something doesn't work on yours, please open an issue.
 

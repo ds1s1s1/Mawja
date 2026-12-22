@@ -1,4 +1,4 @@
-/// Native Dart Huawei / Brovi HiLink Router Controller (H155-383 / H153-381).
+/// Native Dart Huawei / Brovi HiLink Router Controller (H155-383 / H153-381 / H138-380).
 library;
 
 import 'dart:convert';
@@ -6,7 +6,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:xml/xml.dart';
 
 import '../core/constants.dart';
@@ -61,6 +61,16 @@ class HuaweiController implements RouterController {
     42: 'B43',
   };
   static const List<int> allNrBands = [1, 2, 3, 5, 7, 8, 12, 20, 25, 28, 38, 40, 41, 66, 71, 75, 77, 78, 79];
+  static const List<String> _lockSides = ['lte_info', 'nr_info'];
+
+  /// 3GPP TS 36.101 table 5.7.3-1: LTE band, first and last downlink EARFCN.
+  static const List<(int, int, int)> _lteEarfcns = [
+    (1, 0, 599), (2, 600, 1199), (3, 1200, 1949), (4, 1950, 2399), (5, 2400, 2649), (7, 2750, 3449), (8, 3450, 3799), //
+    (12, 5010, 5179), (13, 5180, 5279), (17, 5730, 5849), (18, 5850, 5999), (19, 6000, 6149), (20, 6150, 6449), //
+    (25, 8040, 8689), (26, 8690, 9039), (28, 9210, 9659), (32, 9920, 10359), (34, 36200, 36349), (38, 37750, 38249), //
+    (39, 38250, 38649), (40, 38650, 39649), (41, 39650, 41589), (42, 41590, 43589), (43, 43590, 45589), //
+    (66, 66436, 67335), (71, 68586, 68935), //
+  ];
   static const List<String> _cellLockPaths = ['net/lock-freq', 'ntwk/celllock', 'net/cell-lock'];
 
   final String ip;
@@ -76,6 +86,9 @@ class HuaweiController implements RouterController {
 
   String _cookie = '';
   final List<String> _tokens = [];
+  // Last 5G lock, for firmwares that take one but do not let it be read
+  List<int> _nrSent = const [];
+  BigInt? _lteSupported;
   // Split GET/POST capability cache: prevents POST -1 from poisoning GET net/net-mode
   final Map<(String, String), String> _capabilityCache = {};
 
@@ -462,42 +475,227 @@ class HuaweiController implements RouterController {
     );
   }
 
+  static Iterable<XmlElement> _lockEntries(XmlElement? side) =>
+      side?.getElement('freq_infos')?.findElements('freq_info') ?? const [];
+
+  static int _number(XmlElement e, String name) =>
+      int.tryParse((e.getElement(name)?.innerText ?? '').replaceAll(RegExp(r'\D'), '')) ?? 0;
+
+  static String _lockMode(XmlElement? side) => side?.getElement('lock_mode')?.innerText.trim() ?? '';
+
+  static List<int> _lockedBands(XmlElement? side) =>
+      _lockMode(side) != '3' ? [] : (({for (final e in _lockEntries(side)) _number(e, 'band')}..remove(0)).toList()..sort());
+
+  /// net/lock-freq is how the newer web UI locks 5G bands and cells, one half for 4G and one for 5G.
+  /// lock_mode: 0 open, 1 frequency, 2 cell, 3 bands. Returns the halves this firmware offers;
+  /// one that cannot be read is null.
+  Future<Map<String, XmlElement?>> _readLockFreq() async {
+    try {
+      final root = XmlDocument.parse(await _request('GET', 'net/lock-freq')).rootElement;
+      return {
+        for (final side in _lockSides)
+          side: ?root.getElement(side),
+      };
+    } on HuaweiApiException catch (e) {
+      if ({'100003', 'permission_gated'}.contains(e.code)) {
+        // The H168-383 refuses the read and takes the write
+        final offered = ((await _optional('net/net-feature-switch'))['lock_freq_switch'] ?? '0') != '0';
+        return offered ? {for (final side in _lockSides) side: null} : const {};
+      }
+      if ({'-1', '100002', '100005', 'unsupported'}.contains(e.code)) return const {};
+      rethrow;
+    }
+  }
+
+  /// [changes] holds the new entries of a half: bands, or one cell with freq and pci, or nothing to open it.
+  Future<void> _writeLockFreq(
+    Map<String, List<Map<String, int>>> changes,
+    Map<String, XmlElement?> locks,
+    String mode,
+  ) async {
+    final unused = const {'03': 'nr_info', '08': 'lte_info'}[mode];
+    late HuaweiApiException error;
+    // The H155 web UI lists the bands (77,78) in all_bands and the H168 one sends a hex mask
+    for (final asMask in [false, true]) {
+      final body = StringBuffer();
+      final wanted = <String, (String, Set<String>)>{};
+      for (final side in _lockSides) {
+        final entries = changes[side];
+        if (entries == null) {
+          if (side != unused) body.write(locks[side]?.toXmlString() ?? '');
+          continue;
+        }
+        final bands = [for (final e in entries) e['band']!];
+        final lockMode = entries.isEmpty ? '0' : (entries.first.containsKey('pci') ? '2' : '3');
+        final all = bands.isNotEmpty && asMask ? bandsToHex(bands).toLowerCase() : bands.join(',');
+        wanted[side] = (lockMode, {for (final e in entries) '${e['band']}/${e['freq'] ?? 0}/${e['pci'] ?? 0}'});
+        body
+          ..write('<$side><lock_mode>$lockMode</lock_mode><freq_infos>')
+          ..writeAll([
+            for (final e in entries)
+              '<freq_info>${e.entries.map((f) => '<${f.key}>${f.value}</${f.key}>').join()}</freq_info>',
+          ])
+          ..write('</freq_infos><all_bands>$all</all_bands></$side>');
+      }
+      try {
+        await _request('POST', 'net/lock-freq', body: '$body');
+      } on HuaweiApiException catch (e) {
+        if (e.code == '100003' || authRejectCodes.contains(e.code)) rethrow;
+        error = e;
+        continue;
+      }
+      final now = await _readLockFreq();
+      final kept = wanted.entries.every((w) {
+        final side = now[w.key];
+        if (side == null) return true;
+        final (lockMode, entries) = w.value;
+        final got = {for (final e in _lockEntries(side)) '${_number(e, 'band')}/${_number(e, 'freq')}/${_number(e, 'pci')}'};
+        return _lockMode(side) == lockMode && (entries.isEmpty || setEquals(got, entries));
+      });
+      if (kept) return;
+      error = HuaweiApiException('The router did not keep the new lock (net/lock-freq).', code: 'READBACK_MISMATCH');
+    }
+    throw error;
+  }
+
+  /// Newer firmwares answer -1 to a net-mode write without the option field that belongs to its mode.
+  static String _modeOption(Map<String, String> net, String mode, {bool auto = false}) {
+    if (mode == '03') return net.containsKey('LTEBandOption') ? '<LTEBandOption>0</LTEBandOption>' : '';
+    if (!net.containsKey('networkOption')) return '';
+    if (mode == '08') return '<networkOption>1</networkOption>';
+    // 0 NSA, 1 SA only, 2 both. Keep the user's choice, unless "5G SA only" is what is being left.
+    final current = net['networkOption']!.isEmpty ? '2' : net['networkOption']!;
+    final leavingSa = auto || net['NetworkMode'] == '08';
+    return '<networkOption>${current == '1' && leavingSa ? '2' : current}</networkOption>';
+  }
+
   @override
   Future<bool> applyBands({required String lteHex, List<int> nrBands = const [], String mode = '00'}) async {
     final cur = parseFlatXml(await _request('GET', 'net/net-mode'));
     final hasNrBandTag = cur.containsKey('NRBand');
-    if (nrBands.isNotEmpty && !hasNrBandTag) {
-      throw HuaweiApiException('NRBand is absent on this firmware; 5G NR band lock is unsupported.', code: 'NRBAND_ABSENT');
-    }
+    final locks = hasNrBandTag ? const <String, XmlElement?>{} : await _readLockFreq();
     final lteAuto = lteHex.trim().toUpperCase() == 'AUTO';
     final lte = (lteAuto ? autoHex : lteHex).trim().replaceFirst(RegExp(r'^0x', caseSensitive: false), '').toUpperCase();
-    // Plain "auto" also has to clear an earlier 5G lock. The firmware's own "everything" value is not
-    // documented, so name every known band, and leave a long list alone: that is not a lock.
-    final nrLocked = hexToBandNumbers(cur['NRBand'] ?? '').length <= 8;
-    final nr = nrBands.isNotEmpty ? bandsToHex(nrBands) : (lteAuto && nrLocked ? bandsToHex(allNrBands) : cur['NRBand']);
+
+    // Never silently fake a 5G lock: older firmwares have no way to set one
+    final wantsNr = nrBands.isNotEmpty && mode != '03';
+    final nrSkipped = wantsNr && !hasNrBandTag && !locks.containsKey('nr_info');
+    if (nrSkipped && lteAuto) {
+      throw HuaweiApiException('This firmware has no 5G band lock (no NRBand, no net/lock-freq).', code: 'NRBAND_ABSENT');
+    }
+    final nr = wantsNr && !nrSkipped ? nrBands : const <int>[];
+
+    final changes = <String, List<Map<String, int>>>{};
+    var nrTag = '';
+    if (hasNrBandTag) {
+      // No 5G bands also has to clear an earlier 5G lock. The firmware's own "everything" value is not
+      // documented, so name every known band, and leave a long list alone: that is not a lock.
+      final locked = hexToBandNumbers(cur['NRBand']!).length <= 8;
+      nrTag = '<NRBand>${nr.isNotEmpty ? bandsToHex(nr) : (locked ? bandsToHex(allNrBands) : cur['NRBand'])}</NRBand>';
+    } else if (nr.isNotEmpty) {
+      changes['nr_info'] = [for (final b in nr) {'band': b}];
+    } else if (_lockedBands(locks['nr_info']).isNotEmpty || (locks.containsKey('nr_info') && _nrSent.isNotEmpty)) {
+      changes['nr_info'] = [];
+    }
+
     final curNetBand = cur['NetworkBand'] ?? '';
-    await _request(
-      'POST',
-      'net/net-mode',
-      body: '<NetworkMode>$mode</NetworkMode><NetworkBand>${curNetBand.isEmpty ? netBand : curNetBand}</NetworkBand>'
-          '<LTEBand>$lte</LTEBand>${hasNrBandTag ? '<NRBand>$nr</NRBand>' : ''}',
-    );
+    final netBandTag = '<NetworkBand>${curNetBand.isEmpty ? netBand : curNetBand}</NetworkBand>';
+    final option = _modeOption(cur, mode, auto: lteAuto);
+    final supported = lteAuto ? await _supportedLte() : BigInt.zero;
+    final attempts = {
+      '<LTEBand>$lte</LTEBand>$nrTag$option',
+      '<LTEBand>$lte</LTEBand>$nrTag',
+      if (supported > BigInt.zero) '<LTEBand>${supported.toRadixString(16).toUpperCase()}</LTEBand>$nrTag$option',
+    }.toList();
+    var lteByNetMode = true;
+    for (final (i, attempt) in attempts.indexed) {
+      try {
+        await _request('POST', 'net/net-mode', body: '<NetworkMode>$mode</NetworkMode>$netBandTag$attempt');
+        break;
+      } on HuaweiApiException catch (e) {
+        if (e.code != '-1' && e.code != '100002') rethrow;
+        if (i + 1 < attempts.length) continue;
+        // The 4.x web UI only sets the mode here and locks 4G bands through net/lock-freq too
+        if (!locks.containsKey('lte_info')) rethrow;
+        lteByNetMode = false;
+      }
+    }
+
+    if (!lteByNetMode) {
+      if (parseFlatXml(await _request('GET', 'net/net-mode'))['NetworkMode'] != mode) {
+        await _request('POST', 'net/net-mode', body: '<NetworkMode>$mode</NetworkMode>$option');
+      }
+      final bands = lteAuto ? const <int>[] : hexToBandNumbers(lte);
+      if (bands.isNotEmpty || locks['lte_info'] == null || _lockedBands(locks['lte_info']).isNotEmpty) {
+        changes['lte_info'] = [for (final b in bands) {'band': b}];
+      }
+    } else if (_lockedBands(locks['lte_info']).isNotEmpty) {
+      changes['lte_info'] = []; // a band lock left there would narrow the one just set
+    }
+    if (changes.isNotEmpty) {
+      try {
+        await _writeLockFreq(changes, locks, mode);
+      } on HuaweiApiException {
+        // Half a lock is worse than none
+        if (lteByNetMode) {
+          final old = cur['NetworkMode'] ?? '00';
+          try {
+            await _request(
+              'POST',
+              'net/net-mode',
+              body: '<NetworkMode>$old</NetworkMode>$netBandTag<LTEBand>${cur['LTEBand']}</LTEBand>${_modeOption(cur, old)}',
+            );
+          } on HuaweiApiException catch (_) {}
+        }
+        rethrow;
+      }
+    }
+    if (!hasNrBandTag) _nrSent = locks.containsKey('nr_info') && locks['nr_info'] == null ? nr : const [];
 
     // Some firmwares answer OK and keep the old value. For auto they may report only the bands they have.
     final now = await getBandLock();
-    if (now == null || now.mode != mode || (!lteAuto && !listEquals(now.lteBands, hexToBandNumbers(lte)))) {
+    if (now == null || now.mode != mode || (!lteAuto && !now.isAuto && !listEquals(now.lteBands, hexToBandNumbers(lte)))) {
       throw HuaweiApiException('The router did not keep the new bands (it reports $now).', code: 'READBACK_MISMATCH');
     }
-    return true;
+    return !nrSkipped;
+  }
+
+  /// Every LTE band the router says it has, or zero.
+  Future<BigInt> _supportedLte() async {
+    if (_lteSupported case final known?) return known;
+    var mask = BigInt.zero;
+    try {
+      final list = XmlDocument.parse(await _request('GET', 'net/net-mode-list'));
+      for (final e in list.findAllElements('Value')) {
+        final value = BigInt.tryParse(e.innerText.trim(), radix: 16);
+        // A wider one is the "All bands" entry, not what the radio has
+        if (e.parentElement?.name.local == 'LTEBand' && value != null && hexToBandNumbers(e.innerText).length <= 40) mask |= value;
+      }
+    } on HuaweiApiException catch (_) {
+    } on XmlException catch (_) {}
+    return _lteSupported = mask;
+  }
+
+  Future<bool> _isAllLte(String lteHex) async {
+    final value = BigInt.tryParse(lteHex, radix: 16);
+    if (value == null || value == BigInt.tryParse(autoHex, radix: 16) || lteHex.toUpperCase() == '7FFFFFFFFFFFFFFF') return true;
+    final supported = await _supportedLte();
+    return supported > BigInt.zero && value & supported == supported;
   }
 
   @override
   Future<BandLock?> getBandLock() async {
     final cur = parseFlatXml(await _request('GET', 'net/net-mode'));
     if ((cur['LTEBand'] ?? '').isEmpty) return null;
+    final locks = cur.containsKey('NRBand') ? const <String, XmlElement?>{} : await _readLockFreq();
+    final lteBands = _lockedBands(locks['lte_info']);
+    final lte = lteBands.isEmpty ? cur['LTEBand']! : bandsToHex(lteBands);
+    final nr = hexToBandNumbers(cur['NRBand'] ?? '');
     return BandLock(
-      lteHex: cur['LTEBand']!,
-      nrBands: hexToBandNumbers(cur['NRBand'] ?? ''),
+      lteHex: await _isAllLte(lte) ? 'AUTO' : lte,
+      nrBands: cur.containsKey('NRBand')
+          ? (nr.length <= 8 ? nr : const []) // a long list is "everything allowed", not a lock
+          : (locks['nr_info'] == null ? _nrSent : _lockedBands(locks['nr_info'])),
       mode: cur['NetworkMode'] ?? '00',
     );
   }
@@ -520,9 +718,39 @@ class HuaweiController implements RouterController {
     return pollUntil(isAttached, timeout: pollInterval * 30, interval: pollInterval);
   }
 
+  /// A 5G frequency can belong to several bands (n77 and n78), so take the band of the cell the router sees on it.
+  Future<int> _servingNrBand(int arfcn) async {
+    final sig = await getSignal();
+    for (final c in [?sig.nrPcell, ...sig.nrScells]) {
+      final band = int.tryParse(c.bandLabel.replaceAll(RegExp(r'\D'), ''));
+      if (band != null && c.arfcn == '$arfcn') return band;
+    }
+    throw HuaweiApiException('The router does not see a cell on frequency $arfcn now.');
+  }
+
   /// Endpoint names differ between firmwares; the first one that accepts wins.
   @override
   Future<void> lockCell({required String pci, required String earfcn, bool enable = true}) async {
+    final locks = await _readLockFreq();
+    if (locks.isNotEmpty) {
+      final changes = <String, List<Map<String, int>>>{};
+      if (enable) {
+        final freq = int.parse(earfcn);
+        final lteBand = _lteEarfcns.where((b) => freq >= b.$2 && freq <= b.$3).firstOrNull?.$1;
+        final side = lteBand == null ? 'nr_info' : 'lte_info';
+        if (!locks.containsKey(side)) throw HuaweiApiException('net/lock-freq has no $side on this firmware.', code: '-1');
+        changes[side] = [
+          {'band': lteBand ?? await _servingNrBand(freq), 'freq': freq, 'pci': int.parse(pci)},
+        ];
+      } else {
+        for (final MapEntry(key: side, value: now) in locks.entries) {
+          if (now == null || const {'1', '2'}.contains(_lockMode(now))) changes[side] = [];
+        }
+      }
+      if (changes.isEmpty) return;
+      return _writeLockFreq(changes, locks, parseFlatXml(await _request('GET', 'net/net-mode'))['NetworkMode'] ?? '00');
+    }
+
     final on = enable ? '1' : '0';
     final p = enable ? pci : '0';
     final e = enable ? earfcn : '0';

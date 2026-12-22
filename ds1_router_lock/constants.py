@@ -44,6 +44,7 @@ ROUTER_MODELS = {
     'Brovi H155-381 (5G)': {'type': 'brovi_new', 'default_ip': '192.168.8.1', 'auto_hex': '7a0080800d5', 'net_band': '0', 'nr_auto': '7fffffffffffffff'},
     'Brovi H155-382 (5G)': {'type': 'brovi_new', 'default_ip': '192.168.8.1', 'auto_hex': '7a0080800d5', 'net_band': '0', 'nr_auto': '7fffffffffffffff'},
     'Brovi H158-381 (5G Pro)': {'type': 'brovi_new', 'default_ip': '192.168.8.1', 'auto_hex': '7fffffffffffffff', 'net_band': '0', 'nr_auto': '7fffffffffffffff'},
+    'Huawei H138-380 (CPE Pro 3 5G)': {'type': 'huawei_std', 'default_ip': '192.168.8.1', 'auto_hex': '7fffffffffffffff', 'net_band': '3fffffff', 'nr_auto': '7fffffffffffffff'},
     'Huawei H122-373 (CPE Pro 2 5G)': {'type': 'huawei_std', 'default_ip': '192.168.8.1', 'auto_hex': '7fffffffffffffff', 'net_band': '3fffffff', 'nr_auto': '7fffffffffffffff'},
     'Huawei H112-370 (CPE Pro 5G)': {'type': 'huawei_std', 'default_ip': '192.168.8.1', 'auto_hex': '7fffffffffffffff', 'net_band': '3fffffff', 'nr_auto': '7fffffffffffffff'},
     'Huawei H112-372 (CPE Pro 5G)': {'type': 'huawei_std', 'default_ip': '192.168.8.1', 'auto_hex': '7fffffffffffffff', 'net_band': '3fffffff', 'nr_auto': '7fffffffffffffff'},

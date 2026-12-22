@@ -67,6 +67,31 @@ class BandsScreen extends ConsumerWidget {
                           ))
                       .toList(),
                 ),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(bottom: 8),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  initiallyExpanded: extraLteBands.any((b) => st.selected4g.contains(b.num)) ||
+                      extraNrBands.any((b) => st.selected5g.contains(b.num)),
+                  title: Text(t('more_bands'), style: const TextStyle(fontSize: 13)),
+                  children: [
+                    for (final (bands, selected, toggle) in [
+                      (extraLteBands, st.selected4g, ctrl.toggleBand4g),
+                      (extraNrBands, st.selected5g, ctrl.toggleBand5g),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final b in bands)
+                              BandTile(meta: b, selected: selected.contains(b.num), onTap: () => toggle(b.num)),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
                 const SizedBox(height: 12),
                 Text(t('net_mode'), style: const TextStyle(fontSize: 12, color: MawjaColors.textMuted)),
                 const SizedBox(height: 6),

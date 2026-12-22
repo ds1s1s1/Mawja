@@ -402,6 +402,8 @@ STRINGS = {
     'Type a name for the preset.': 'Escribe un nombre para el preajuste.',
     'Only links to this project can be opened.': 'Solo se pueden abrir enlaces de este proyecto.',
     'Stop the running task first.': 'Detén primero la tarea en curso.',
+    'This router cannot lock 5G bands. Only the 4G bands were locked.': 'Este router no puede bloquear bandas 5G. Solo se bloquearon las bandas 4G.',
+    'The router does not see a cell on frequency {earfcn} now.': 'El router no ve ahora ninguna celda en la frecuencia {earfcn}.',
     'Safe-Lock: no service on these bands, so the previous ones are back ({reason}).': 'Bloqueo seguro: sin servicio en estas bandas, se han restaurado las anteriores ({reason}).',
     'Safe-Lock: no service on these bands and the old ones could not be restored ({reason}).': 'Bloqueo seguro: sin servicio en estas bandas y no se pudieron restaurar las anteriores ({reason}).',
     'No earlier lock is saved for this profile.': 'No hay ningún bloqueo anterior guardado para este perfil.',

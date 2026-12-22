@@ -44,6 +44,7 @@ const List<RouterModelSpec> supportedRouterModels = [
   RouterModelSpec(brand: 'Brovi', name: 'Brovi H155-382 (5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7a0080800d5', netBand: '0'),
   RouterModelSpec(brand: 'Brovi', name: 'Brovi H158-381 (5G Pro)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '0'),
   // Huawei
+  RouterModelSpec(brand: 'Huawei', name: 'Huawei H138-380 (CPE Pro 3 5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff'),
   RouterModelSpec(brand: 'Huawei', name: 'Huawei H122-373 (CPE Pro 2 5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff'),
   RouterModelSpec(brand: 'Huawei', name: 'Huawei H112-370 (CPE Pro 5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff'),
   RouterModelSpec(brand: 'Huawei', name: 'Huawei H112-372 (CPE Pro 5G)', engine: RouterEngineType.huawei, defaultIp: '192.168.8.1', autoHex: '7fffffffffffffff', netBand: '3fffffff'),
@@ -87,6 +88,40 @@ const List<BandMeta> nrBandsCatalog = [
   BandMeta(num: 38, label: 'n38', freqMhz: '2600MHz', tier: BandTier.high),
   BandMeta(num: 77, label: 'n77', freqMhz: '3500MHz', tier: BandTier.nr),
   BandMeta(num: 78, label: 'n78', freqMhz: '3500MHz', tier: BandTier.nr),
+];
+
+/// Bands used outside the Gulf, behind "More bands".
+const List<BandMeta> extraLteBands = [
+  BandMeta(num: 71, label: 'B71', freqMhz: '600MHz', tier: BandTier.low),
+  BandMeta(num: 12, label: 'B12', freqMhz: '700MHz', tier: BandTier.low),
+  BandMeta(num: 13, label: 'B13', freqMhz: '700MHz', tier: BandTier.low),
+  BandMeta(num: 17, label: 'B17', freqMhz: '700MHz', tier: BandTier.low),
+  BandMeta(num: 18, label: 'B18', freqMhz: '850MHz', tier: BandTier.low),
+  BandMeta(num: 19, label: 'B19', freqMhz: '850MHz', tier: BandTier.low),
+  BandMeta(num: 26, label: 'B26', freqMhz: '850MHz', tier: BandTier.low),
+  BandMeta(num: 32, label: 'B32', freqMhz: '1500MHz', tier: BandTier.mid),
+  BandMeta(num: 4, label: 'B4', freqMhz: '1700MHz', tier: BandTier.mid),
+  BandMeta(num: 66, label: 'B66', freqMhz: '1700MHz', tier: BandTier.mid),
+  BandMeta(num: 2, label: 'B2', freqMhz: '1900MHz', tier: BandTier.mid),
+  BandMeta(num: 25, label: 'B25', freqMhz: '1900MHz', tier: BandTier.mid),
+  BandMeta(num: 39, label: 'B39', freqMhz: '1900MHz', tier: BandTier.mid),
+  BandMeta(num: 34, label: 'B34', freqMhz: '2000MHz', tier: BandTier.mid),
+  BandMeta(num: 42, label: 'B42', freqMhz: '3500MHz', tier: BandTier.high),
+  BandMeta(num: 43, label: 'B43', freqMhz: '3700MHz', tier: BandTier.high),
+];
+
+const List<BandMeta> extraNrBands = [
+  BandMeta(num: 71, label: 'n71', freqMhz: '600MHz', tier: BandTier.low),
+  BandMeta(num: 12, label: 'n12', freqMhz: '700MHz', tier: BandTier.low),
+  BandMeta(num: 20, label: 'n20', freqMhz: '800MHz', tier: BandTier.low),
+  BandMeta(num: 5, label: 'n5', freqMhz: '850MHz', tier: BandTier.low),
+  BandMeta(num: 8, label: 'n8', freqMhz: '900MHz', tier: BandTier.low),
+  BandMeta(num: 75, label: 'n75', freqMhz: '1500MHz', tier: BandTier.mid),
+  BandMeta(num: 66, label: 'n66', freqMhz: '1700MHz', tier: BandTier.mid),
+  BandMeta(num: 2, label: 'n2', freqMhz: '1900MHz', tier: BandTier.mid),
+  BandMeta(num: 25, label: 'n25', freqMhz: '1900MHz', tier: BandTier.mid),
+  BandMeta(num: 7, label: 'n7', freqMhz: '2600MHz', tier: BandTier.high),
+  BandMeta(num: 79, label: 'n79', freqMhz: '4700MHz', tier: BandTier.nr),
 ];
 
 class BandPreset {

@@ -194,9 +194,9 @@ void main() {
       expect(sig.ltePcell?.bandLabel, 'B28');
       expect(HuaweiController.decode7A0080800D5().length, 12);
 
-      // NRBand absent guard when 5G bands are requested
+      // NRBand absent guard when only 5G bands are requested
       await expectLater(
-        hw.applyBands(lteHex: '4', nrBands: [77]),
+        hw.applyBands(lteHex: 'AUTO', nrBands: [77]),
         throwsA(isA<HuaweiApiException>()),
       );
       // Applying 4G-only triggers POST -1, which must NOT poison GET net/net-mode
@@ -384,8 +384,7 @@ void main() {
       expect(lock!.lteBands, [1, 3]);
       expect(lock.nrBands, [77, 78]);
       await hw.applyBands(lteHex: 'AUTO');
-      expect((await hw.getBandLock())!.lteBands.length, greaterThan(40));
-      expect((await hw.getBandLock())!.nrBands, containsAll([41, 77, 78]));
+      expect((await hw.getBandLock())!.isAuto, isTrue);
     });
 
     test('an OK that changes nothing is an error', () async {
@@ -393,6 +392,55 @@ void main() {
         netModeRouter(keeps: false).applyBands(lteHex: '5'),
         throwsA(isA<HuaweiApiException>().having((e) => e.code, 'code', 'READBACK_MISMATCH')),
       );
+    });
+
+    /// Firmware with the 4.x web UI: net-mode takes only the mode, bands and cells go through net/lock-freq.
+    test('newer firmware: 4G, 5G and cell locks go through net/lock-freq', () async {
+      final mode = {'NetworkMode': '00', 'NetworkBand': '0', 'LTEBand': '7A0080800D5', 'networkOption': '0'};
+      const open = '<lock_mode>0</lock_mode><freq_infos></freq_infos><all_bands></all_bands>';
+      final locks = {'lte_info': open, 'nr_info': open};
+      const error = '<error><code>-1</code></error>';
+      final hw = HuaweiController(
+        ip: '192.168.8.1',
+        password: 'pw',
+        transport: (method, uri, headers, body) async {
+          final path = uri.path.replaceFirst('/api/', '');
+          var reply = '<error><code>100002</code></error>';
+          if (method == 'GET' && path == 'net/net-mode') reply = xml(mode);
+          if (method == 'GET' && path == 'net/lock-freq') reply = xml(locks);
+          if (method == 'GET' && path == 'device/signal') reply = xml({'rsrp': '-91dBm', 'band': '3', 'nrearfcn': '640704'});
+          if (method == 'GET' && path == 'device/seccellinfo') {
+            reply = xml({'nrseccell_list': '640704,N78,100MHz,364,-87dBm,-10dB,-64dBm,20dB;'});
+          }
+          if (method == 'POST' && path == 'net/net-mode') {
+            reply = body!.contains('LTEBand>') || !body.contains('networkOption') ? error : '<response>OK</response>';
+          }
+          if (method == 'POST' && path == 'net/lock-freq') {
+            for (final side in locks.keys.toList()) {
+              locks[side] = RegExp('<$side>(.*)</$side>').firstMatch(body!)?.group(1) ?? locks[side]!;
+            }
+            reply = '<response>OK</response>';
+          }
+          return (statusCode: 200, body: reply, headers: none);
+        },
+      );
+      String bands(List<int> b) =>
+          '<lock_mode>3</lock_mode><freq_infos>${b.map((n) => '<freq_info><band>$n</band></freq_info>').join()}</freq_infos>'
+          '<all_bands>${b.join(',')}</all_bands>';
+
+      expect(await hw.applyBands(lteHex: '5', nrBands: [77, 78]), isTrue);
+      expect(locks, {'lte_info': bands([1, 3]), 'nr_info': bands([77, 78])});
+      expect(await hw.getBandLock(), const BandLock(lteHex: '5', nrBands: [77, 78]));
+
+      await hw.lockCell(pci: '364', earfcn: '640704');
+      expect(locks['nr_info'], contains('<band>78</band><freq>640704</freq><pci>364</pci>'));
+      expect(locks['lte_info'], bands([1, 3]));
+      await hw.lockCell(pci: '', earfcn: '', enable: false);
+      expect(locks, {'lte_info': bands([1, 3]), 'nr_info': open});
+
+      await hw.applyBands(lteHex: 'AUTO');
+      expect(locks, {'lte_info': open, 'nr_info': open});
+      expect((await hw.getBandLock())!.lteBands, hexToBandNumbers('7A0080800D5'));
     });
 
     test('SMS list', () async {

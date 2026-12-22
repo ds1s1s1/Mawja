@@ -65,6 +65,7 @@ class MawjaStrings {
     'reattach': {AppLanguage.ar: 'تجديد الجلسة WAN', AppLanguage.en: 'Reconnect WAN', AppLanguage.es: 'Reconectar WAN'},
     'history': {AppLanguage.ar: 'السجل الحي (60 عينة)', AppLanguage.en: 'Live History (60)', AppLanguage.es: 'Historial (60)'},
     'lock_bands': {AppLanguage.ar: 'تثبيت الترددات المحددة', AppLanguage.en: 'Lock Selected Bands', AppLanguage.es: 'Fijar Bandas'},
+    'more_bands': {AppLanguage.ar: 'ترددات أكثر', AppLanguage.en: 'More bands', AppLanguage.es: 'Más bandas'},
     'clear_all': {AppLanguage.ar: 'مسح', AppLanguage.en: 'Clear', AppLanguage.es: 'Limpiar'},
     'net_mode': {AppLanguage.ar: 'وضع الشبكة', AppLanguage.en: 'Network Mode', AppLanguage.es: 'Modo de red'},
     'mode_5g_4g': {AppLanguage.ar: '5G و 4G معاً', AppLanguage.en: '5G and 4G', AppLanguage.es: '5G y 4G'},
@@ -314,6 +315,11 @@ class MawjaStrings {
       AppLanguage.en: 'Applied: {bands}',
       AppLanguage.es: 'Aplicado: {bands}',
     },
+    'lock_done_no_5g': {
+      AppLanguage.ar: 'تم تطبيق: {bands}. هذا الراوتر لا يستطيع قفل ترددات 5G.',
+      AppLanguage.en: 'Applied: {bands}. This router cannot lock 5G bands.',
+      AppLanguage.es: 'Aplicado: {bands}. Este router no puede bloquear bandas 5G.',
+    },
     'safelock_reverted': {
       AppLanguage.ar: 'لم يتصل الراوتر على الترددات الجديدة، فرجعت للإعداد السابق: {bands}',
       AppLanguage.en: 'No connection on the new bands. Previous setting restored: {bands}',
@@ -385,9 +391,9 @@ class MawjaStrings {
       AppLanguage.es: '¿Fijar el router a PCI {pci} / EARFCN {earfcn}? Si esa celda falla no habrá servicio hasta quitarlo. Algunos routers lo aplican al reiniciar.',
     },
     'cell_lock_invalid': {
-      AppLanguage.ar: 'اكتب PCI من 0 إلى 503 ورقم EARFCN صحيحاً.',
-      AppLanguage.en: 'Enter a PCI from 0 to 503 and a valid EARFCN.',
-      AppLanguage.es: 'Escribe un PCI de 0 a 503 y un EARFCN válido.',
+      AppLanguage.ar: 'اكتب PCI من 0 إلى 503 (إلى 1007 في 5G) ورقم EARFCN صحيحاً.',
+      AppLanguage.en: 'Enter a PCI from 0 to 503 (1007 on 5G) and a valid EARFCN.',
+      AppLanguage.es: 'Escribe un PCI de 0 a 503 (1007 en 5G) y un EARFCN válido.',
     },
     'cell_lock_sent': {
       AppLanguage.ar: 'قبل الراوتر قفل الخلية. إذا لم يتغير شيء أعد تشغيله.',

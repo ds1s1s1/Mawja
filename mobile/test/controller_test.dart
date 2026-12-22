@@ -127,6 +127,19 @@ void main() {
     expect(state().busy, isFalse);
   });
 
+  test('a router without a 5G lock keeps the 4G part, and the app says so', () async {
+    router.locksNr = false;
+    final (ctrl, state) = await connected();
+    ctrl
+      ..setBandGuard(true)
+      ..toggleBand4g(3)
+      ..toggleBand5g(78);
+    await ctrl.lockSelectedBands();
+    expect(state().notice!.text, MawjaStrings.format(state().lang, 'lock_done_no_5g', {'bands': 'B3'}));
+    await ctrl.runGuards();
+    expect(router.applied, hasLength(1)); // the missing 5G lock is not a change to repair
+  });
+
   test('band guard re-applies a changed lock and stops when the router keeps refusing it', () async {
     final (ctrl, state) = await connected();
     ctrl

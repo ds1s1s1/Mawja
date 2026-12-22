@@ -142,11 +142,14 @@ class ServicesWindowsNetAndWatchdogsTests(unittest.TestCase):
         self.assertTrue(watchdogs.check_band_guard_drift('tplink', fake_tp, '5', [77, 78]))
         # No drift when exact match
         self.assertFalse(watchdogs.check_band_guard_drift('tplink', fake_tp, '4', [77]))
-        huawei = mock.Mock()
-        huawei.get_net_mode.return_value = {'LTEBand': '7A0080800D5', 'NRBand': '20000000000000000000'}
+        lock = {'lte_hex': 'AUTO', 'mode': '00', 'nr_bands': [78]}
+        huawei = SimpleNamespace(cell_locked=False, get_band_lock=lambda: lock)
         self.assertFalse(watchdogs.check_band_guard_drift('huawei', huawei, 'AUTO', [77, 78]))
-        huawei.get_net_mode.return_value['NRBand'] = '7FFFFFFFFFFFFFFF'
+        self.assertTrue(watchdogs.check_band_guard_drift('huawei', huawei, '4', []))
+        lock['nr_bands'] = []
         self.assertTrue(watchdogs.check_band_guard_drift('huawei', huawei, 'AUTO', [77, 78]))
+        huawei.cell_locked = True
+        self.assertFalse(watchdogs.check_band_guard_drift('huawei', huawei, '4', []))
 
 
 class MeasurementTests(unittest.TestCase):

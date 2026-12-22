@@ -46,6 +46,9 @@ void main() {
     await tester.enterText(find.byType(TextField).last, 'Huawei');
     await tester.pumpAndSettle();
     expect(find.textContaining('H122-373'), findsAtLeastNWidgets(1));
+    await tester.enterText(find.byType(TextField).last, 'H138');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('H138-380'), findsAtLeastNWidgets(1));
     await tester.enterText(find.byType(TextField).last, 'ZTE');
     await tester.pumpAndSettle();
     expect(find.textContaining('MC888'), findsAtLeastNWidgets(1));

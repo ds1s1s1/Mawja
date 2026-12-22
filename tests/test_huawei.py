@@ -406,7 +406,7 @@ class HuaweiTelemetryAndBandTests(unittest.TestCase):
         # LTE write succeeds via net/net-mode only (no m-net-mode fallback, no speculative NRBand)
         ctrl.apply_band('8000005', '00')
         self.assertEqual(conn.post_calls, [('net/net-mode', {
-            'NetworkMode': '00', 'NetworkBand': '0', 'LTEBand': '8000005',
+            'NetworkMode': '00', 'NetworkBand': '0', 'LTEBand': '8000005', 'networkOption': '0',
         })])
         self.assertEqual(ctrl.locked_summary, 'B1 + B3 + B28')
 

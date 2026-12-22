@@ -862,8 +862,11 @@ class MawjaController extends Notifier<MawjaAppState> {
 
         // A failed apply can leave half of the change on the router, so Safe-Lock checks that too.
         Object? error;
+        var done = target;
+        var nrLocked = true;
         try {
-          await r.applyBands(lteHex: target.lteHex, nrBands: target.nrBands, mode: target.mode);
+          nrLocked = await r.applyBands(lteHex: target.lteHex, nrBands: target.nrBands, mode: target.mode);
+          if (!nrLocked) done = BandLock(lteHex: target.lteHex, mode: target.mode);
           if (state.autoReattach) await _tryReattach(r);
         } catch (e) {
           error = e;
@@ -882,10 +885,10 @@ class MawjaController extends Notifier<MawjaAppState> {
           }
         }
         if (error != null) throw error;
-        if (kept) _notify('lock_done', {'bands': '$target'});
+        if (kept) _notify(nrLocked ? 'lock_done' : 'lock_done_no_5g', {'bands': '$done'});
 
         _driftFixes = 0;
-        _appliedLock = !kept ? previousApplied : (target == const BandLock() ? null : target);
+        _appliedLock = !kept ? previousApplied : (done == const BandLock() ? null : done);
         try {
           _lockReference = await r.getBandLock();
         } catch (_) {
@@ -923,9 +926,12 @@ class MawjaController extends Notifier<MawjaAppState> {
   Future<void> lockCell(String pci, String earfcn, bool enable) async {
     final p = int.tryParse(pci.trim());
     final e = int.tryParse(earfcn.trim());
-    if (enable && (p == null || p < 0 || p > 503 || e == null || e < 0)) return _notify('cell_lock_invalid');
+    // LTE channel numbers end below 70000, 5G ones start far above
+    if (enable && (p == null || e == null || p < 0 || e < 0 || p > (e > 70000 ? 1007 : 503))) return _notify('cell_lock_invalid');
     await _routerJob((r) async {
       await _serial(() => r.lockCell(pci: '${p ?? 0}', earfcn: '${e ?? 0}', enable: enable));
+      // Some routers keep one lock for bands and cells, so the guard must not take this for a change
+      if (_appliedLock != null) _lockReference = await _serial(r.getBandLock);
       _notify(enable ? 'cell_lock_sent' : 'cell_lock_cleared');
     });
   }

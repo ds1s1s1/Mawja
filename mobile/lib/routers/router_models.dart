@@ -159,6 +159,7 @@ abstract class RouterController {
 
   Future<void> connect();
   Future<UnifiedSignal> getSignal();
+  /// False when the 4G bands were locked but this router has no 5G band lock.
   Future<bool> applyBands({required String lteHex, List<int> nrBands = const [], String mode = '00'});
 
   /// Reads the lock the router holds now, or null when the firmware does not expose it.

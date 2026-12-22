@@ -79,19 +79,18 @@ def check_band_guard_drift(engine, client, locked_hex, locked_nr_list):
         return False
 
     if engine == 'huawei' and client is not None:
-        net = client.get_net_mode() or {}
-        if locked_nr_list and net.get('NRBand'):
-            nr = set(hex_to_band_numbers(net['NRBand']))  # empty for "everything"
+        lock = client.get_band_lock()
+        if client.cell_locked:  # stricter than the bands, and locking them again would remove it
+            return False
+        # More than 8 bands read back as "everything", so there is nothing to compare
+        if 0 < len(locked_nr_list or []) <= 8:
+            nr = set(lock['nr_bands'])
             # A router without one of the bands leaves it out, which is not a change
             if not nr or not nr <= set(locked_nr_list):
                 return True
         if target_hex == 'AUTO':
             return False
-        curr_hex = str(net.get('LTEBand', '')).strip().upper().replace('0X', '')
-        try:
-            return bool(curr_hex) and int(curr_hex, 16) != int(target_hex, 16)
-        except ValueError:
-            return bool(curr_hex) and curr_hex != target_hex
+        return lock['lte_hex'] == 'AUTO' or int(lock['lte_hex'], 16) != int(target_hex, 16)
 
     if engine == 'zte' and client is not None:
         lock = client.get_band_lock()

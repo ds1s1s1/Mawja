@@ -1474,6 +1474,12 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             lte_hex = 'AUTO'
         with self._api_lock:
             self._client.apply_band(lte_hex, mode, nr_bands)
+            if nr_bands and self._active_engine == 'huawei' and self._client.nr_skipped:
+                nr_bands = []
+                msg = tr('This router cannot lock 5G bands. Only the 4G bands were locked.')
+                self._append_log(msg)
+                if not silent:
+                    self._toast(msg, level='warn')
         self._locked_hex_target = lte_hex
         self._locked_mode_target = mode
         self._locked_nr_list = nr_bands

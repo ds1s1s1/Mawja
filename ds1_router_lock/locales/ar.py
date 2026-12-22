@@ -404,6 +404,8 @@ STRINGS = {
     'Type a name for the preset.': 'اكتب اسماً للتوليفة.',
     'Only links to this project can be opened.': 'لا يمكن فتح إلا روابط هذا المشروع.',
     'Stop the running task first.': 'أوقف المهمة الجارية أولاً.',
+    'This router cannot lock 5G bands. Only the 4G bands were locked.': 'هذا الراوتر لا يستطيع قفل ترددات 5G، فتم قفل ترددات 4G فقط.',
+    'The router does not see a cell on frequency {earfcn} now.': 'الراوتر لا يرى برجًا على التردد {earfcn} الآن.',
     'Safe-Lock: no service on these bands, so the previous ones are back ({reason}).': 'قفل الأمان: لا توجد خدمة على هذه الترددات، فأُعيدت الترددات السابقة ({reason}).',
     'Safe-Lock: no service on these bands and the old ones could not be restored ({reason}).': 'قفل الأمان: لا توجد خدمة على هذه الترددات وتعذّرت إعادة السابقة ({reason}).',
     'No earlier lock is saved for this profile.': 'لا يوجد قفل سابق محفوظ لهذا البروفايل.',

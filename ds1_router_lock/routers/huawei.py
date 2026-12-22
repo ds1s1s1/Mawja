@@ -11,6 +11,7 @@ import re
 import threading
 import time
 
+from ..cells import lte_frequency
 from ..constants import EXTRA_5G_BANDS, INDIVIDUAL_5G_BANDS
 from ..i18n import tr
 from ..signal_utils import band_mask, hex_to_band_numbers, parse_db_num
@@ -195,6 +196,17 @@ def decode_lte_band_mask(lte_hex):
     return clean
 
 
+def _lock_entries(side):
+    """The bands or cells in one half of a net/lock-freq answer, as [{'band': 78, ...}]."""
+    entries = ((side or {}).get('freq_infos') or {}).get('freq_info') or []
+    entries = entries if isinstance(entries, list) else [entries]
+    return [{k: int(re.sub(r'\D', '', str(v)) or 0) for k, v in e.items()} for e in entries if isinstance(e, dict)]
+
+
+def _locked_bands(side):
+    return sorted({e['band'] for e in _lock_entries(side) if e.get('band')}) if (side or {}).get('lock_mode') == '3' else []
+
+
 def parse_nr_seccell_list(raw_text):
     """Parse H155 device/seccellinfo nrseccell_list records.
 
@@ -353,6 +365,10 @@ class HuaweiController:
         self._capability_cache = {}  # endpoint -> 'A' | 'E' (100003) | 'F' (-1 / 100002)
         self._feature_switches = {}
         self._last_net_mode = {}
+        self._lte_supported = None  # mask from net/net-mode-list, 0 when the router does not say
+        self._nr_sent = []  # last 5G lock, for firmwares that take one but do not let it be read
+        self.cell_locked = False
+        self.nr_skipped = False
         self.locked_summary = 'Auto All Bands'
 
     def _log(self, msg):
@@ -407,6 +423,7 @@ class HuaweiController:
             self._close_unlocked()
             self._capability_cache.clear()
             self._feature_switches.clear()
+            self._lte_supported = None
 
     def _connect_unlocked(self):
         if not HUAWEI_AVAILABLE and self._connection_factory is None:
@@ -652,7 +669,7 @@ class HuaweiController:
         top_nr_rsrp = _clean_val(sig.get('nrrsrp')) or '--'
         top_nr_rsrq = _clean_val(sig.get('nrrsrq')) or '--'
         top_nr_sinr = _clean_val(sig.get('nrsinr')) or '--'
-        top_nr_arfcn = _clean_val(sig.get('nrearfcn')) or '--'
+        top_nr_arfcn = _parse_earfcn_dl(sig.get('nrearfcn')) or '--'
         top_nr_pci = _clean_val(sig.get('scc_pci')) or '--'
         top_nr_rank = _clean_val(sig.get('nrrank'))
         top_nr_cqi0 = _clean_val(sig.get('nrcqi0'))
@@ -800,16 +817,31 @@ class HuaweiController:
 
     def get_devices(self):
         """Devices the router lists as connected right now."""
-        data = self._call('lan/HostInfo', lambda _conn, cli: cli.lan.host_info() or {})
-        hosts = ((data or {}).get('Hosts') or {}).get('Host') or []
+        error = None
+        for endpoint, read in (
+            ('lan/HostInfo', lambda _conn, cli: cli.lan.host_info()),
+            ('wlan/host-list', lambda _conn, cli: cli.wlan.host_list()),
+            # The newest one is a JSON list, which huawei-lte-api 3.0.0 cannot take
+            ('system/HostInfo', lambda conn, _cli: conn.requests_session.get(
+                f'{conn.url}api/system/HostInfo', timeout=conn.timeout).json()),
+        ):
+            try:
+                data = self._call(endpoint, read) or {}
+                break
+            except (HuaweiUnsupportedError, HuaweiPermissionError) as e:
+                error = e
+        else:
+            raise error
+        hosts = data if isinstance(data, list) else (data.get('Hosts') or {}).get('Host') or []
         rows = []
         for h in hosts:
-            if str(h.get('Active', '1')) != '1':
+            h = {k.lower(): v for k, v in h.items()}
+            if str(h.get('active', '1')) not in ('1', 'True'):
                 continue
-            wired = 'ethernet' in str(h.get('InterfaceType', '')).lower() or 'lan' == str(h.get('InterfaceType', '')).lower()
-            rows.append({'name': str(h.get('ActualName') or h.get('HostName') or ''),
-                         'ip': str(h.get('IpAddress') or '').split(';')[0],
-                         'mac': str(h.get('MacAddress') or ''), 'link': 'lan' if wired else 'wifi'})
+            wired = 'ethernet' in str(h.get('interfacetype', '')).lower() or 'lan' == str(h.get('interfacetype', '')).lower()
+            rows.append({'name': str(h.get('actualname') or h.get('hostname') or ''),
+                         'ip': str(h.get('ipaddress') or '').split(';')[0],
+                         'mac': str(h.get('macaddress') or ''), 'link': 'lan' if wired else 'wifi'})
         return rows
 
     def send_ussd(self, code, timeout=25.0, poll_interval=1.5):
@@ -846,16 +878,93 @@ class HuaweiController:
     def get_band_lock(self):
         """Current lock in the same shape every backend uses."""
         net = self.get_net_mode()
-        lte_hex = str(net.get('LTEBand') or '').strip().upper().replace('0X', '')
-        try:
-            is_auto = int(lte_hex, 16) in (int(self.auto_hex, 16), 0x7FFFFFFFFFFFFFFF)
-        except ValueError:
-            is_auto = True
+        locks = {} if 'NRBand' in net else self._read_lock_freq()
+        self.cell_locked = any((side or {}).get('lock_mode') in ('1', '2') for side in locks.values())
+        lte_bands = _locked_bands(locks.get('lte_info'))
+        lte_hex = f'{band_mask(lte_bands):X}' if lte_bands else str(net.get('LTEBand') or '').strip().upper().replace('0X', '')
         return {
-            'lte_hex': 'AUTO' if is_auto else lte_hex,
+            'lte_hex': 'AUTO' if self._is_all_lte(lte_hex) else lte_hex,
             'mode': str(net.get('NetworkMode') or '00').strip() or '00',
-            'nr_bands': self._nr_lock(net),
+            'nr_bands': (self._nr_lock(net) if 'NRBand' in net
+                         else _locked_bands(locks['nr_info']) if locks.get('nr_info') else list(self._nr_sent)),
         }
+
+    def _supported_lte_mask(self):
+        """Every LTE band the router says it has, or 0."""
+        if self._lte_supported is None:
+            entries = (self._get_optional('net/net-mode-list').get('LTEBandList') or {}).get('LTEBand') or []
+            mask = 0
+            for entry in entries if isinstance(entries, list) else [entries]:
+                try:
+                    value = int(str(entry.get('Value')), 16)
+                except (AttributeError, ValueError):
+                    continue
+                if value.bit_count() <= 40:  # wider is the "All bands" entry, not what the radio has
+                    mask |= value
+            self._lte_supported = mask
+        return self._lte_supported
+
+    def _is_all_lte(self, lte_hex):
+        try:
+            value = int(lte_hex, 16)
+        except ValueError:
+            return True
+        if value in (int(self.auto_hex, 16), 0x7FFFFFFFFFFFFFFF):
+            return True
+        supported = self._supported_lte_mask()
+        return bool(supported) and value & supported == supported
+
+    # net/lock-freq is how the newer web UI locks 5G bands and cells, one half for 4G and one for 5G.
+    # lock_mode: 0 open, 1 frequency, 2 cell, 3 bands.
+
+    def _read_lock_freq(self):
+        """The halves this firmware offers, {} when it has none. A half that cannot be read is None."""
+        try:
+            res = self._call('net/lock-freq', lambda conn, _cli: conn.get('net/lock-freq') or {}, cache_key='GET:net/lock-freq')
+        except HuaweiPermissionError:
+            # The H168-383 refuses the read and takes the write
+            offered = str(self._feature_switches.get('lock_freq_switch') or '0').strip() != '0'
+            return {'lte_info': None, 'nr_info': None} if offered else {}
+        except (HuaweiUnsupportedError, HuaweiRequestFormatError):
+            return {}
+        return {k: res[k] for k in ('lte_info', 'nr_info') if isinstance(res, dict) and isinstance(res.get(k), dict)}
+
+    def _write_lock_freq(self, changes, locks, mode='00'):
+        """changes: {'nr_info': [{'band': 78}]}, with 'freq' and 'pci' for a cell and [] to open that half."""
+        unused = {'03': 'nr_info', '08': 'lte_info'}.get(str(mode))
+        error = None
+        # The H155 web UI lists the bands (77,78) in all_bands and the H168 one sends a hex mask
+        for as_mask in (False, True):
+            payload = {}
+            for side in ('lte_info', 'nr_info'):
+                if side in changes:
+                    entries = changes[side]
+                    bands = [e['band'] for e in entries]
+                    payload[side] = {
+                        'lock_mode': '0' if not entries else '2' if 'pci' in entries[0] else '3',
+                        'freq_infos': {'freq_info': entries} if entries else '',
+                        'all_bands': f'{band_mask(bands):x}' if bands and as_mask else ','.join(map(str, bands)),
+                    }
+                elif locks.get(side) and side != unused:
+                    payload[side] = locks[side]
+            try:
+                self._call('net/lock-freq', lambda conn, _cli, p=payload: conn.post_set('net/lock-freq', p),
+                           allow_cached_skip=False, cache_key='POST:net/lock-freq', cache_unsupported=False)
+            except (HuaweiAuthError, HuaweiPermissionError):
+                raise
+            except HuaweiError as e:
+                error = e
+                continue
+            now = self._read_lock_freq()
+            wrong = [side for side, entries in changes.items() if now.get(side) and (
+                str(now[side].get('lock_mode') or '0') != payload[side]['lock_mode']
+                or entries and sorted(tuple(e.get(k) or 0 for k in ('band', 'freq', 'pci')) for e in _lock_entries(now[side]))
+                != sorted(tuple(e.get(k) or 0 for k in ('band', 'freq', 'pci')) for e in entries))]
+            if not wrong:
+                return
+            error = HuaweiError('The router did not keep the new lock (net/lock-freq).',
+                                code='READBACK_MISMATCH', endpoint='net/lock-freq')
+        raise error
 
     @staticmethod
     def _nr_lock(net):
@@ -863,20 +972,45 @@ class HuaweiController:
         bands = hex_to_band_numbers(str(net.get('NRBand') or '').strip())
         return bands if len(bands) <= 8 else []
 
+    @staticmethod
+    def _mode_option(net, mode, is_auto=False):
+        """Newer firmwares answer -1 to a net-mode write without the option field that belongs to its mode."""
+        if mode == '03':
+            return {'LTEBandOption': '0'} if 'LTEBandOption' in net else {}
+        if 'networkOption' not in net:
+            return {}
+        if mode == '08':
+            return {'networkOption': '1'}
+        # 0 NSA, 1 SA only, 2 both. Keep the user's choice, unless "5G SA only" is what is being left.
+        current = str(net['networkOption'] or '2')
+        leaving_sa = is_auto or str(net.get('NetworkMode')) == '08'
+        return {'networkOption': '2' if current == '1' and leaving_sa else current}
+
+    def _post_net_mode(self, payload):
+        self._call('net/net-mode', lambda conn, _cli: conn.post_set('net/net-mode', payload),
+                   allow_cached_skip=False, cache_key='POST:net/net-mode', cache_unsupported=False)
+
     def apply_band(self, lte_hex, mode='00', nr_bands_list=None):
-        """Apply LTE band / network mode via net/net-mode with NRBand guard and readback."""
+        """Lock LTE bands, 5G bands and network mode with whichever of the two endpoints this firmware uses.
+
+        An empty 5G list opens an earlier 5G lock. nr_skipped tells whether 5G bands were asked for in vain.
+        """
+        mode = str(mode)
         curr_net = self.get_net_mode()
         nr_list = [int(x) for x in (nr_bands_list or [])]
         has_nr_field = 'NRBand' in curr_net
+        locks = {} if has_nr_field else self._read_lock_freq()
 
-        # Guard: H155-383 has zero NRBand field in net/net-mode; never silently fake 5G band lock
-        if nr_list and not has_nr_field:
+        # Never silently fake a 5G lock: older firmwares have no way to set one
+        self.nr_skipped = bool(nr_list) and not has_nr_field and 'nr_info' not in locks
+        if self.nr_skipped:
             if str(lte_hex).strip().upper() == 'AUTO':
                 raise HuaweiUnsupportedError(
-                    '5G NR band lock is not supported on this firmware (NRBand is absent from net/net-mode).',
+                    '5G NR band lock is not supported on this firmware (no NRBand in net/net-mode, no net/lock-freq).',
                     code='NRBAND_ABSENT', endpoint='net/net-mode',
                 )
-            self._log('[Huawei] Warning: NRBand is absent on this firmware; 5G NR band selection was not sent.')
+            self._log('[Huawei] Warning: this firmware has no 5G band lock; 5G NR band selection was not sent.')
+            nr_list = []
 
         net_band_orig = curr_net.get('NetworkBand')
         if net_band_orig in (None, ''):
@@ -889,64 +1023,105 @@ class HuaweiController:
             lte_upper = str(lte_hex).replace('0x', '').replace('0X', '').strip().upper()
 
         payload = {
-            'NetworkMode': str(mode),
+            'NetworkMode': mode,
             'NetworkBand': str(net_band_orig),
             'LTEBand': lte_upper,
         }
-        # Automatic also has to open a 5G lock. The firmware's own "everything" value is not documented,
-        # so name every band the app knows, and leave the field alone when it is not a lock.
-        if is_auto and not nr_list and self._nr_lock(curr_net):
-            nr_list = [*INDIVIDUAL_5G_BANDS.values(), *EXTRA_5G_BANDS]
-        # Only include NRBand when firmware actually exposes it in net/net-mode
-        if nr_list and has_nr_field:
-            mask = band_mask(nr_list)
+        lock_changes = {}
+        if has_nr_field:
+            # The firmware's own "everything" value is not documented, so name every band the app knows,
+            # and leave the field alone when it is not a lock.
+            open_nr = [*INDIVIDUAL_5G_BANDS.values(), *EXTRA_5G_BANDS] if self._nr_lock(curr_net) else []
+            mask = band_mask(nr_list or open_nr)
             if mask:
                 payload['NRBand'] = f'{mask:X}'
+        elif nr_list:
+            lock_changes['nr_info'] = [{'band': b} for b in nr_list]
+        elif _locked_bands(locks.get('nr_info')) or ('nr_info' in locks and self._nr_sent):
+            lock_changes['nr_info'] = []
 
-        try:
-            self._call(
-                'net/net-mode',
-                lambda conn, _cli: conn.post_set('net/net-mode', payload),
-                allow_cached_skip=False,
-                cache_key='POST:net/net-mode',
-                cache_unsupported=False,
-            )
-        except HuaweiError as exc:
-            safe_sw = project_safe_diag(self._feature_switches)
-            safe_cur = project_safe_diag(curr_net)
-            safe_sent = {k: payload[k] for k in ('NetworkMode', 'NetworkBand', 'LTEBand') if k in payload}
-            self._log(
-                f'[Huawei] net/net-mode write rejected ({exc.code or type(exc).__name__}): '
-                f'switches={safe_sw} current={safe_cur} sent={safe_sent}'
-            )
-            if isinstance(exc, HuaweiUnsupportedError) and exc.code == '-1':
-                raise HuaweiUnsupportedError(
-                    'POST net/net-mode rejected (code -1): firmware may disable manual band writes '
-                    'or reject one of the selected bands/mode.',
-                    code='-1', endpoint='net/net-mode',
-                ) from exc
-            raise
+        option = self._mode_option(curr_net, mode, is_auto)
+        attempts = [{**payload, **option}]
+        if option:
+            attempts.append(payload)
+        if is_auto and self._supported_lte_mask():
+            attempts.append({**payload, 'LTEBand': f'{self._supported_lte_mask():X}', **option})
+        lte_by_net_mode = True
+        for i, attempt in enumerate(attempts):
+            try:
+                self._post_net_mode(attempt)
+                break
+            except HuaweiError as exc:
+                refused = isinstance(exc, HuaweiUnsupportedError)
+                if refused and i + 1 < len(attempts):
+                    continue
+                if refused and 'lte_info' in locks:
+                    # The 4.x web UI only sets the mode here and locks 4G bands through net/lock-freq too
+                    lte_by_net_mode = False
+                    break
+                self._log(
+                    f'[Huawei] net/net-mode write rejected ({exc.code or type(exc).__name__}): '
+                    f'switches={project_safe_diag(self._feature_switches)} current={project_safe_diag(curr_net)} '
+                    f'sent={project_safe_diag(attempt)}'
+                )
+                if refused and exc.code == '-1':
+                    raise HuaweiUnsupportedError(
+                        'POST net/net-mode rejected (code -1): firmware may disable manual band writes '
+                        'or reject one of the selected bands/mode.',
+                        code='-1', endpoint='net/net-mode',
+                    ) from exc
+                raise
+
+        lte_bands = [] if is_auto else hex_to_band_numbers(lte_upper)
+        if not lte_by_net_mode:
+            if str(self.get_net_mode().get('NetworkMode', '')).strip() != mode:
+                self._post_net_mode({'NetworkMode': mode, **option})
+            if lte_bands or _locked_bands(locks['lte_info']) or locks['lte_info'] is None:
+                lock_changes['lte_info'] = [{'band': b} for b in lte_bands]
+        elif _locked_bands(locks.get('lte_info')):
+            lock_changes['lte_info'] = []  # a band lock left there would narrow the one just set
+
+        if lock_changes:
+            try:
+                self._write_lock_freq(lock_changes, locks, mode)
+            except HuaweiAuthError:
+                raise
+            except HuaweiError:
+                # Half a lock is worse than none
+                if lte_by_net_mode:
+                    old_mode = str(curr_net.get('NetworkMode') or '00')
+                    old = {k: curr_net[k] for k in ('NetworkMode', 'NetworkBand', 'LTEBand') if curr_net.get(k)}
+                    try:
+                        self._post_net_mode({**old, **self._mode_option(curr_net, old_mode)})
+                    except HuaweiError as e:
+                        self._log(f'[Huawei] could not put the previous 4G bands back: {e}')
+                raise
+        if not has_nr_field:
+            self._nr_sent = nr_list if locks.get('nr_info', {}) is None else []
 
         # Follow-up readback verification (compare hex numerically, not string equality)
         check = self.get_net_mode()
         actual_lte = str(check.get('LTEBand', '')).strip().upper().replace('0X', '')
         actual_mode = str(check.get('NetworkMode', '')).strip()
-        try:
-            lte_matches = int(actual_lte, 16) == int(lte_upper, 16)
-        except ValueError:
-            lte_matches = actual_lte == lte_upper
-        if is_auto and not lte_matches:
-            # Some firmwares answer with just the bands they have. Four or fewer unchanged ones are the old lock.
-            unchanged = actual_lte == str(curr_net.get('LTEBand', '')).strip().upper().replace('0X', '')
-            lte_matches = not unchanged or len(hex_to_band_numbers(actual_lte)) > 4
-        if not lte_matches or (actual_mode and actual_mode != str(mode)):
+        if lte_by_net_mode:
+            try:
+                lte_matches = int(actual_lte, 16) == int(lte_upper, 16)
+            except ValueError:
+                lte_matches = actual_lte == lte_upper
+            if is_auto and not lte_matches:
+                # Some firmwares answer with just the bands they have. Four or fewer unchanged ones are the old lock.
+                unchanged = actual_lte == str(curr_net.get('LTEBand', '')).strip().upper().replace('0X', '')
+                lte_matches = not unchanged or len(hex_to_band_numbers(actual_lte)) > 4
+        else:
+            lte_matches = True  # _write_lock_freq has checked it
+        if not lte_matches or (actual_mode and actual_mode != mode):
             raise HuaweiError(
                 f'net/net-mode readback mismatch: got NetworkMode={actual_mode!r}, LTEBand={actual_lte!r} '
                 f'(expected mode={mode!r}, LTEBand={lte_upper!r})',
                 code='READBACK_MISMATCH', endpoint='net/net-mode',
             )
 
-        self.locked_summary = decode_lte_band_mask(actual_lte)
+        self.locked_summary = decode_lte_band_mask(actual_lte if lte_by_net_mode else 'AUTO' if is_auto else lte_upper)
         return check
 
     # ------------------------------------------------------------------ Cell lock (honest guards)
@@ -960,8 +1135,32 @@ class HuaweiController:
             return ''
         return '100003' if 'E' in states else '-1'
 
+    def _serving_nr_band(self, arfcn):
+        """A 5G frequency can belong to several bands (n77 and n78), so take the band of the cell the router sees on it."""
+        sig = self.get_signal()
+        for cell in (sig['nr_pcell'], *sig['nr_scells'], *self.get_neighbor_cells()['nr']):
+            band = re.sub(r'\D', '', str((cell or {}).get('band') or ''))
+            if band and str(cell.get('arfcn')) == str(arfcn):
+                return int(band)
+        raise HuaweiError(tr('The router does not see a cell on frequency {earfcn} now.', earfcn=arfcn), endpoint='net/lock-freq')
+
     def apply_cell_lock(self, pci, earfcn, enable=True):
         """Attempt cell lock only if not cached permission-gated (100003) or unsupported (-1)."""
+        locks = self._read_lock_freq()
+        if locks:
+            if enable:
+                lte = lte_frequency(earfcn)
+                band = lte[0] if lte else self._serving_nr_band(earfcn)
+                side = 'lte_info' if lte else 'nr_info'
+                if side not in locks:
+                    raise HuaweiUnsupportedError(f'net/lock-freq has no {side} on this firmware.', code='-1', endpoint='net/lock-freq')
+                changes = {side: [{'band': band, 'freq': int(earfcn), 'pci': int(pci)}]}
+            else:
+                changes = {side: [] for side, now in locks.items() if now is None or now.get('lock_mode') in ('1', '2')}
+            if changes:
+                self._write_lock_freq(changes, locks, self.get_net_mode().get('NetworkMode'))
+            return {'ok': True, 'endpoint': 'net/lock-freq'}
+
         flag = '1' if enable else '0'
         pci_val = str(pci) if enable else '0'
         earfcn_val = str(earfcn) if enable else '0'
