@@ -1,4 +1,4 @@
-/// Tab 3: Gated until connected; Roof Antenna Alignment Studio (Peak-Hold + Haptic + Wakelock) & Cell Lock.
+/// Tab 3: live meter for aiming an antenna (keeps the screen on, vibrates on a new best) and cell lock.
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -61,7 +61,7 @@ class _RadarAlignScreenState extends ConsumerState<RadarAlignScreen> {
                       child: _BigMetric(
                         label: 'RSRP',
                         value: curRsrp != null ? '${curRsrp.round()} dBm' : '--',
-                        sub: '${t('best_rsrp')}: ${st.peakRsrp?.round() ?? '--'}',
+                        sub: '${t('best_rsrp')}: \u2066${st.peakRsrp?.round() ?? '--'}\u2069',
                         color: MawjaColors.endc,
                       ),
                     ),
@@ -70,7 +70,7 @@ class _RadarAlignScreenState extends ConsumerState<RadarAlignScreen> {
                       child: _BigMetric(
                         label: 'SINR',
                         value: curSinr != null ? '${curSinr.toStringAsFixed(1)} dB' : '--',
-                        sub: '${t('best_sinr')}: ${st.peakSinr?.toStringAsFixed(1) ?? '--'}',
+                        sub: '${t('best_sinr')}: \u2066${st.peakSinr?.toStringAsFixed(1) ?? '--'}\u2069',
                         color: MawjaColors.warn,
                       ),
                     ),
@@ -81,6 +81,7 @@ class _RadarAlignScreenState extends ConsumerState<RadarAlignScreen> {
                   Center(
                     child: Text(
                       'Delta: ${deltaRsrp >= 0 ? '+' : ''}${deltaRsrp.toStringAsFixed(1)} dB',
+                      textDirection: TextDirection.ltr,
                       style: MawjaTypography.mono.copyWith(
                         fontWeight: FontWeight.w700,
                         color: deltaRsrp >= 0 ? MawjaColors.endc : MawjaColors.danger,
@@ -109,7 +110,7 @@ class _RadarAlignScreenState extends ConsumerState<RadarAlignScreen> {
                 const SizedBox(height: 8),
                 if (!caps.cellLock)
                   Text(
-                    caps.cellLockReason.isNotEmpty ? caps.cellLockReason : 'Cell lock is guarded on this firmware.',
+                    t('cell_lock_na'),
                     style: const TextStyle(fontSize: 12, color: MawjaColors.warn),
                   )
                 else ...[
@@ -139,14 +140,25 @@ class _RadarAlignScreenState extends ConsumerState<RadarAlignScreen> {
                     children: [
                       Expanded(
                         child: ElevatedButton(
-                          onPressed: !st.busy ? () => ctrl.lockCell(_pciCtrl.text, _earfcnCtrl.text, true) : null,
-                          child: const Text('Lock PCI'),
+                          onPressed: st.busy
+                              ? null
+                              : () async {
+                                  final text = MawjaStrings.format(
+                                    st.lang,
+                                    'cell_lock_q',
+                                    {'pci': _pciCtrl.text, 'earfcn': _earfcnCtrl.text},
+                                  );
+                                  if (await confirmAction(context, st.lang, text: text, action: t('lock_pci'))) {
+                                    await ctrl.lockCell(_pciCtrl.text, _earfcnCtrl.text, true);
+                                  }
+                                },
+                          child: Text(t('lock_pci')),
                         ),
                       ),
                       const SizedBox(width: 8),
                       OutlinedButton(
                         onPressed: !st.busy ? () => ctrl.lockCell('', '', false) : null,
-                        child: const Text('Unlock'),
+                        child: Text(t('unlock')),
                       ),
                     ],
                   ),
@@ -181,7 +193,11 @@ class _BigMetric extends StatelessWidget {
         children: [
           Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color)),
           const SizedBox(height: 4),
-          Text(value, style: MawjaTypography.mono.copyWith(fontSize: 22, fontWeight: FontWeight.w700)),
+          Text(
+            value,
+            textDirection: TextDirection.ltr,
+            style: MawjaTypography.mono.copyWith(fontSize: 22, fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 4),
           Text(sub, style: const TextStyle(fontSize: 11, color: MawjaColors.textMuted)),
         ],

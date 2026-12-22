@@ -68,6 +68,7 @@ class ArcSignalGauge extends StatelessWidget {
                         children: [
                           Text(
                             active ? cleanNum : '--',
+                            textDirection: TextDirection.ltr, // keeps the minus sign in front in Arabic
                             style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w700,
@@ -110,6 +111,7 @@ class _MiniStat extends StatelessWidget {
         Text(label, style: const TextStyle(fontSize: 10, color: MawjaColors.textMuted)),
         Text(
           value,
+          textDirection: TextDirection.ltr,
           style: const TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w600,

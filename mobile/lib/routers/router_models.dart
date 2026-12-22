@@ -1,7 +1,57 @@
 /// Domain models and abstract RouterController contract for TP-Link, Huawei/Brovi, and ZTE.
 library;
 
+import 'package:flutter/foundation.dart';
+
 import '../core/constants.dart';
+import 'tplink_ex_crypto.dart' show hexToBandNumbers;
+
+/// Band selection as the router stores it. `lteHex` is 'AUTO' when LTE is unrestricted.
+@immutable
+class BandLock {
+  const BandLock({this.lteHex = 'AUTO', this.nrBands = const [], this.mode = '00'});
+
+  final String lteHex;
+  final List<int> nrBands;
+  final String mode;
+
+  List<int> get lteBands => hexToBandNumbers(lteHex);
+  bool get isAuto => lteHex.trim().toUpperCase() == 'AUTO' && nrBands.isEmpty;
+
+  @override
+  bool operator ==(Object other) =>
+      other is BandLock &&
+      other.mode == mode &&
+      listEquals(other.lteBands, lteBands) &&
+      setEquals(other.nrBands.toSet(), nrBands.toSet());
+
+  @override
+  int get hashCode => Object.hash(mode, Object.hashAll(lteBands), Object.hashAllUnordered(nrBands.toSet()));
+
+  @override
+  String toString() {
+    final bands = [...lteBands.map((b) => 'B$b'), ...nrBands.map((n) => 'n$n')];
+    // Huawei reports "no lock" as a mask with every band in it.
+    if (bands.length > 12) return '${lteBands.length}× 4G + ${nrBands.length}× 5G';
+    return bands.isEmpty ? 'auto' : bands.join(' + ');
+  }
+}
+
+class SmsMessage {
+  const SmsMessage({
+    required this.id,
+    required this.phone,
+    required this.date,
+    required this.content,
+    this.unread = false,
+  });
+
+  final String id;
+  final String phone;
+  final String date;
+  final String content;
+  final bool unread;
+}
 
 class CarrierCell {
   const CarrierCell({
@@ -110,6 +160,65 @@ abstract class RouterController {
   Future<void> connect();
   Future<UnifiedSignal> getSignal();
   Future<bool> applyBands({required String lteHex, List<int> nrBands = const [], String mode = '00'});
+
+  /// Reads the lock the router holds now, or null when the firmware does not expose it.
+  Future<BandLock?> getBandLock();
+
+  /// True when the modem has a data connection.
+  Future<bool> isAttached();
+
+  /// Drops and restores mobile data. False when it did not come back in time.
   Future<bool> reattachWan();
+
+  Future<void> lockCell({required String pci, required String earfcn, bool enable = true});
+  Future<void> setAntennaMode(String mode);
+  Future<List<SmsMessage>> getSms();
+  Future<void> deleteSms(String id);
   Future<void> close();
+}
+
+/// Switches mobile data off, waits, then on again. The "on" half always runs, with retries:
+/// an error in between must not leave the house without internet.
+Future<void> toggleMobileData({
+  required Future<void> Function(bool on) set,
+  required Future<void> Function() waitForDrop,
+  Duration retryDelay = const Duration(seconds: 2),
+}) async {
+  Object? offError;
+  try {
+    await set(false);
+  } catch (e) {
+    offError = e; // a timed-out "off" may still have reached the router
+  }
+  if (offError == null) {
+    try {
+      await waitForDrop();
+    } catch (_) {}
+  }
+  for (var attempt = 1; ; attempt++) {
+    try {
+      await set(true);
+      break;
+    } catch (_) {
+      if (attempt == 4) rethrow;
+      await Future<void>.delayed(retryDelay);
+    }
+  }
+  if (offError != null) throw offError;
+}
+
+/// Polls [check] until it is true or [timeout] passes. Read errors count as "not yet".
+Future<bool> pollUntil(
+  Future<bool> Function() check, {
+  required Duration timeout,
+  Duration interval = const Duration(seconds: 1),
+}) async {
+  final sw = Stopwatch()..start();
+  while (true) {
+    try {
+      if (await check()) return true;
+    } catch (_) {}
+    if (sw.elapsed >= timeout) return false;
+    await Future<void>.delayed(interval);
+  }
 }

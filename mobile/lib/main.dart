@@ -76,6 +76,12 @@ class _MawjaHomeShellState extends ConsumerState<MawjaHomeShell> {
     final st = ref.watch(mawjaControllerProvider);
     final ctrl = ref.read(mawjaControllerProvider.notifier);
     String t(String k) => MawjaStrings.of(st.lang, k);
+    ref.listen(mawjaControllerProvider.select((s) => s.notice), (_, notice) {
+      if (notice == null) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(notice.text), behavior: SnackBarBehavior.floating));
+    });
 
     final pages = [
       SignalScreen(

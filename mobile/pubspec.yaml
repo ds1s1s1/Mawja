@@ -1,7 +1,7 @@
 name: mawja_mobile
-description: "Mawja Mobile — Precision 5G/4G Cellular Router Command Center"
+description: "Mawja: signal, band lock and network tests for 4G and 5G home routers."
 publish_to: 'none'
-version: 6.2.0+1
+version: 7.0.0+2
 
 environment:
   sdk: ^3.14.3

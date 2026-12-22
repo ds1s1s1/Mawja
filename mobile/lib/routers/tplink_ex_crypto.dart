@@ -136,7 +136,7 @@ List<int> hexToBandNumbers(String lteHex) {
   final mask = BigInt.tryParse(clean, radix: 16);
   if (mask == null || mask <= BigInt.zero) return const [];
   final bands = <int>[];
-  for (var bit = 0; bit < 64; bit++) {
+  for (var bit = 0; bit < mask.bitLength; bit++) {
     if ((mask & (BigInt.one << bit)) != BigInt.zero) {
       bands.add(bit + 1);
     }
@@ -148,7 +148,7 @@ List<int> hexToBandNumbers(String lteHex) {
 String bandsToHex(Iterable<int> bands) {
   var mask = BigInt.zero;
   for (final b in bands) {
-    if (b >= 1 && b <= 64) {
+    if (b >= 1) {
       mask |= (BigInt.one << (b - 1));
     }
   }

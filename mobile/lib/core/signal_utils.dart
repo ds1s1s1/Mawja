@@ -25,6 +25,14 @@ double sinrNorm(double? sinr) {
   return ((sinr + 5.0) / 35.0).clamp(0.0, 1.0);
 }
 
+/// Splits an LTE cell id into site (eNB) and sector, as CellMapper lists them.
+/// Null for missing ids and for 5G ids, which are longer than 28 bits and split differently per carrier.
+({int enb, int sector})? decodeLteCell(String cellId) {
+  final id = int.tryParse(cellId.trim());
+  if (id == null || id < 256 || id > 0xFFFFFFF) return null;
+  return (enb: id >> 8, sector: id & 0xFF);
+}
+
 /// Formats raw bytes/sec into compact `MB/s`, `KB/s`, or `B/s`.
 String formatThroughput(num? bytesPerSec) {
   final v = (bytesPerSec ?? 0).toDouble();

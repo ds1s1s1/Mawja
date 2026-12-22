@@ -6,47 +6,9 @@ import 'package:mawja_mobile/routers/router_models.dart';
 import 'package:mawja_mobile/services/network_lab_service.dart';
 import 'package:mawja_mobile/services/profile_store.dart';
 import 'package:mawja_mobile/services/safe_lock_service.dart';
+import 'package:mawja_mobile/services/signal_history.dart';
 
-class _FakeRouter implements RouterController {
-  String lastHex = '';
-  @override
-  RouterEngineType get engineType => RouterEngineType.tplink;
-  @override
-  RouterCapabilities get capabilities => const RouterCapabilities(
-        cellLock: false,
-        dmzUpnp: false,
-        simPinWrite: false,
-        nativeBandScan: true,
-        neighbors: false,
-        fullconeNat: true,
-        wifi5ghz: true,
-        iqosCheck: true,
-      );
-  @override
-  Future<bool> applyBands({required String lteHex, List<int> nrBands = const [], String mode = '00'}) async {
-    lastHex = lteHex;
-    return true;
-  }
-
-  @override
-  Future<void> close() async {}
-  @override
-  Future<void> connect() async {}
-  @override
-  Future<UnifiedSignal> getSignal() async => const UnifiedSignal(
-        bandDisplay: 'B3',
-        rsrp4g: '-85dBm',
-        rsrq4g: '-8dB',
-        sinr4g: '16dB',
-        rsrp5g: '--',
-        rsrq5g: '--',
-        sinr5g: '--',
-        isEndc: false,
-        techBadge: '4G LTE',
-      );
-  @override
-  Future<bool> reattachWan() async => true;
-}
+import 'fake_router.dart';
 
 void main() {
   group('NetworkLabService', () {
@@ -119,17 +81,24 @@ PING 1.1.1.1 (1.1.1.1) 56(84) bytes of data.
   });
 
   group('SafeLockService & ProfileStore', () {
-    test('SafeLock reverts to previous bands when attach check fails', () async {
-      final fake = _FakeRouter();
-      final res = await SafeLockService().verifyOrRevertBandLock(
-        controller: fake,
-        waitForAttach: () async => false,
-        prevLteHex: '5',
-        prevNrBands: const [77],
-      );
-      expect(res.ok, isFalse);
-      expect(res.reverted, isTrue);
-      expect(fake.lastHex, '5');
+    const quick = SafeLockService(settle: Duration.zero, timeout: Duration.zero, interval: Duration.zero);
+
+    test('SafeLock puts the previous lock back, mode included, only when there is no connection', () async {
+      final fake = FakeRouter();
+      const before = BandLock(lteHex: '5', nrBands: [77], mode: '03');
+      expect(await quick.verifyOrRevert(fake, before), SafeLockOutcome.attached);
+      expect(fake.applied, isEmpty);
+
+      fake.attached = false;
+      expect(await quick.verifyOrRevert(fake, before), SafeLockOutcome.reverted);
+      expect(fake.applied, [before]);
+    });
+
+    test('SafeLock says so when the previous lock cannot be restored', () async {
+      final fake = FakeRouter()
+        ..attached = false
+        ..applyError = Exception('no answer');
+      expect(await quick.verifyOrRevert(fake, const BandLock()), SafeLockOutcome.revertFailed);
     });
 
     test('Redacted diagnostics strips cell ID', () {
@@ -150,6 +119,38 @@ PING 1.1.1.1 (1.1.1.1) 56(84) bytes of data.
       );
       expect(rep, isNot(contains('SECRET_CID_999')));
       expect(rep, contains('Cell: (hidden)'));
+    });
+  });
+
+  group('Signal history', () {
+    final start = DateTime(2026, 12, 22, 18);
+    SignalSample at(int seconds, {double? r4 = -90}) => SignalSample(at: start.add(Duration(seconds: seconds)), rsrp4g: r4);
+
+    test('keeps one sample per step, drops empty ones and stays bounded', () {
+      var h = addSample(const [], at(0));
+      h = addSample(h, at(5));
+      expect(h.length, 1);
+      h = addSample(h, at(15, r4: null));
+      expect(h.length, 1);
+      for (var i = 1; i <= historyLimit + 10; i++) {
+        h = addSample(h, at(i * 15));
+      }
+      expect(h.length, historyLimit);
+      expect(h.last.at, at((historyLimit + 10) * 15).at);
+    });
+
+    test('a clock set back does not stop recording', () {
+      final h = addSample([at(3600)], at(0));
+      expect(h.length, 2);
+    });
+
+    test('storage row, summary and CSV', () {
+      final s = SignalSample(at: start, rsrp4g: -90, rsrp5g: -80.5, sinr5g: 12);
+      final back = SignalSample.fromJson(s.toJson());
+      expect((back.at, back.rsrp4g, back.sinr4g, back.rsrp5g, back.sinr5g), (start, -90.0, null, -80.5, 12.0));
+      expect(summarize([-90, null, -80, -100]), (min: -100.0, avg: -90.0, max: -80.0));
+      expect(summarize([null]), isNull);
+      expect(historyToCsv([s]).split('\n').last, '2026-12-22T18:00:00.000,-90.0,,-80.5,12.0');
     });
   });
 }

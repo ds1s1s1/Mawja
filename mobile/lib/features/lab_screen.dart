@@ -36,11 +36,13 @@ class LabScreen extends ConsumerWidget {
                   children: [
                     Text(
                       '${st.dlMbps.toStringAsFixed(1)} Mbps',
+                      textDirection: TextDirection.ltr,
                       style: MawjaTypography.mono.copyWith(fontSize: 26, fontWeight: FontWeight.w700, color: MawjaColors.endc),
                     ),
                     const SizedBox(width: 12),
                     Text(
                       '↑ ${st.ulMbps.toStringAsFixed(1)} Mbps',
+                      textDirection: TextDirection.ltr,
                       style: MawjaTypography.mono.copyWith(fontSize: 14, fontWeight: FontWeight.w600, color: MawjaColors.primary),
                     ),
                   ],
@@ -130,7 +132,7 @@ class LabScreen extends ConsumerWidget {
                         children: [
                           Expanded(child: Text(r.label, style: const TextStyle(fontSize: 12))),
                           Text(
-                            r.avgMs != null ? '${r.avgMs!.toStringAsFixed(1)} ms' : 'Timeout',
+                            r.avgMs != null ? '${r.avgMs!.toStringAsFixed(1)} ms' : t('timeout'),
                             style: MawjaTypography.mono.copyWith(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
@@ -185,7 +187,7 @@ class LabScreen extends ConsumerWidget {
                   Directionality(
                     textDirection: TextDirection.ltr,
                     child: Text(
-                      'IPv4: ${st.ipv4VsIpv6!.ipv4Ms ?? '--'} ms   |   IPv6: ${st.ipv4VsIpv6!.ipv6Available ? '${st.ipv4VsIpv6!.ipv6Ms} ms' : 'Unavailable'}',
+                      'IPv4: ${st.ipv4VsIpv6!.ipv4Ms ?? '--'} ms   |   IPv6: ${st.ipv4VsIpv6!.ipv6Available ? '${st.ipv4VsIpv6!.ipv6Ms} ms' : t('unavailable')}',
                       style: MawjaTypography.mono.copyWith(fontSize: 12, color: MawjaColors.primary),
                     ),
                   ),
@@ -220,7 +222,7 @@ class LabScreen extends ConsumerWidget {
                         children: [
                           Expanded(child: Text('${r.name} (${r.ip})', style: const TextStyle(fontSize: 12))),
                           Text(
-                            r.avgMs != null ? '${r.avgMs} ms' : 'Timeout',
+                            r.avgMs != null ? '${r.avgMs} ms' : t('timeout'),
                             style: MawjaTypography.mono.copyWith(
                               fontWeight: FontWeight.w700,
                               color: r.recommended ? MawjaColors.endc : MawjaColors.textPrimary,
@@ -260,10 +262,11 @@ class LabScreen extends ConsumerWidget {
                   ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    title: Text((c['hostname'] ?? 'Client').toString()),
+                    title: Text((c['hostname'] ?? t('unnamed_client')).toString()),
                     subtitle: Text((c['mac_masked'] ?? '').toString(), style: MawjaTypography.mono.copyWith(fontSize: 11)),
                     trailing: Text(
                       '${c['rssi_dbm'] ?? '--'} dBm',
+                      textDirection: TextDirection.ltr,
                       style: MawjaTypography.mono.copyWith(
                         color: c['weak_signal'] == true ? MawjaColors.danger : MawjaColors.endc,
                         fontWeight: FontWeight.w700,

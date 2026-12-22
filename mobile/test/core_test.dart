@@ -7,7 +7,7 @@ import 'package:mawja_mobile/core/lan_http_client.dart';
 import 'package:mawja_mobile/core/signal_utils.dart';
 
 void main() {
-  group('Mawja Mobile Core Utils & PC v6.2.0 Parity', () {
+  group('Core utils', () {
     test('parseDbNum preserves decimal precision', () {
       expect(parseDbNum('-86dBm'), -86.0);
       expect(parseDbNum('-11.5dB'), -11.5);
@@ -20,6 +20,13 @@ void main() {
       expect(formatThroughput(525789), '525.8 KB/s');
       expect(formatThroughput(512), '512 B/s');
       expect(formatThroughput(0), '0 B/s');
+    });
+
+    test('decodeLteCell splits a 28-bit LTE cell ID and refuses everything else', () {
+      expect(decodeLteCell('31604994'), (enb: 123457, sector: 2));
+      expect(decodeLteCell('--'), isNull);
+      expect(decodeLteCell('0'), isNull);
+      expect(decodeLteCell('8086159361'), isNull); // 36-bit NR cell
     });
 
     test('gradeBufferbloat maps boundaries accurately', () {
@@ -47,7 +54,7 @@ void main() {
       }
     });
 
-    test('Catalog matches PC v6.2.0: 20 models, 14 Saudi presets, 10 LTE + 8 NR bands', () {
+    test('Catalog: 20 models, 14 Saudi presets, 10 LTE + 8 NR bands', () {
       expect(supportedRouterModels.length, 20);
       expect(supportedRouterModels.map((m) => m.brand).toSet(), {'TP-Link', 'Brovi', 'Huawei', 'ZTE'});
       expect(saudiBandPresets.length, 14);

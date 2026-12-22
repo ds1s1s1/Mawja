@@ -1,4 +1,4 @@
-/// Complete instant AR (RTL) / EN (LTR) / ES (LTR) localization for Mawja Mobile.
+/// Arabic, English and Spanish texts.
 library;
 
 import 'package:flutter/widgets.dart';
@@ -164,9 +164,298 @@ class MawjaStrings {
     'ping_idle': {AppLanguage.ar: 'الخامل', AppLanguage.en: 'Idle', AppLanguage.es: 'Reposo'},
     'ping_loaded': {AppLanguage.ar: 'تحت الضغط', AppLanguage.en: 'Loaded', AppLanguage.es: 'Carga'},
     'bufferbloat_label': {AppLanguage.ar: 'Bufferbloat', AppLanguage.en: 'Bufferbloat', AppLanguage.es: 'Bufferbloat'},
+    'cancel': {
+      AppLanguage.ar: 'إلغاء',
+      AppLanguage.en: 'Cancel',
+      AppLanguage.es: 'Cancelar',
+    },
+    'delete': {
+      AppLanguage.ar: 'حذف',
+      AppLanguage.en: 'Delete',
+      AppLanguage.es: 'Eliminar',
+    },
+    'copy': {
+      AppLanguage.ar: 'نسخ',
+      AppLanguage.en: 'Copy',
+      AppLanguage.es: 'Copiar',
+    },
+    'copied': {
+      AppLanguage.ar: 'تم النسخ.',
+      AppLanguage.en: 'Copied.',
+      AppLanguage.es: 'Copiado.',
+    },
+    'op_failed': {
+      AppLanguage.ar: 'فشلت العملية: {e}',
+      AppLanguage.en: 'That did not work: {e}',
+      AppLanguage.es: 'No funcionó: {e}',
+    },
+    'gateway_not_found': {
+      AppLanguage.ar: 'لم أجد عنوان الراوتر. تأكد أنك على واي فاي الراوتر أو اكتب العنوان يدوياً.',
+      AppLanguage.en: 'Router address not found. Check that you are on the router Wi-Fi, or type the address.',
+      AppLanguage.es: 'No se encontró la IP del router. Comprueba el Wi-Fi o escríbela.',
+    },
+    'auto_refresh': {
+      AppLanguage.ar: 'التحديث التلقائي (ثوانٍ)',
+      AppLanguage.en: 'Auto refresh (seconds)',
+      AppLanguage.es: 'Actualización automática (segundos)',
+    },
+    'off': {
+      AppLanguage.ar: 'إيقاف',
+      AppLanguage.en: 'Off',
+      AppLanguage.es: 'No',
+    },
+    'no_answer': {
+      AppLanguage.ar: 'الراوتر لا يرد. القيم المعروضة قديمة، وسأستمر بالمحاولة.',
+      AppLanguage.en: 'The router is not answering. These values are old; still trying.',
+      AppLanguage.es: 'El router no responde. Los valores son antiguos; se sigue intentando.',
+    },
+    'tower': {
+      AppLanguage.ar: 'البرج',
+      AppLanguage.en: 'Tower',
+      AppLanguage.es: 'Torre',
+    },
+    'sector': {
+      AppLanguage.ar: 'القطاع',
+      AppLanguage.en: 'Sector',
+      AppLanguage.es: 'Sector',
+    },
+    'signal_history': {
+      AppLanguage.ar: 'سجل الإشارة',
+      AppLanguage.en: 'Signal history',
+      AppLanguage.es: 'Historial de señal',
+    },
+    'range_15m': {
+      AppLanguage.ar: '15 د',
+      AppLanguage.en: '15 min',
+      AppLanguage.es: '15 min',
+    },
+    'range_1h': {
+      AppLanguage.ar: 'ساعة',
+      AppLanguage.en: '1 h',
+      AppLanguage.es: '1 h',
+    },
+    'range_all': {
+      AppLanguage.ar: 'الكل',
+      AppLanguage.en: 'All',
+      AppLanguage.es: 'Todo',
+    },
+    'stat_min': {
+      AppLanguage.ar: 'الأدنى',
+      AppLanguage.en: 'Min',
+      AppLanguage.es: 'Mín',
+    },
+    'stat_avg': {
+      AppLanguage.ar: 'المتوسط',
+      AppLanguage.en: 'Avg',
+      AppLanguage.es: 'Media',
+    },
+    'stat_max': {
+      AppLanguage.ar: 'الأعلى',
+      AppLanguage.en: 'Max',
+      AppLanguage.es: 'Máx',
+    },
+    'no_samples': {
+      AppLanguage.ar: 'لا توجد قراءات في هذه الفترة.',
+      AppLanguage.en: 'No readings in this period.',
+      AppLanguage.es: 'Sin lecturas en este periodo.',
+    },
+    'copy_csv': {
+      AppLanguage.ar: 'نسخ السجل CSV',
+      AppLanguage.en: 'Copy history as CSV',
+      AppLanguage.es: 'Copiar historial en CSV',
+    },
+    'clear_history': {
+      AppLanguage.ar: 'مسح السجل',
+      AppLanguage.en: 'Clear history',
+      AppLanguage.es: 'Borrar historial',
+    },
+    'clear_history_q': {
+      AppLanguage.ar: 'مسح كل قراءات الإشارة المحفوظة؟',
+      AppLanguage.en: 'Delete all saved signal readings?',
+      AppLanguage.es: '¿Borrar todas las lecturas guardadas?',
+    },
+    'delete_profile_q': {
+      AppLanguage.ar: 'حذف البروفايل "{name}" وكلمة مروره المحفوظة؟',
+      AppLanguage.en: 'Delete the profile "{name}" and its saved password?',
+      AppLanguage.es: '¿Eliminar el perfil "{name}" y su contraseña guardada?',
+    },
+    'custom_presets': {
+      AppLanguage.ar: 'توليفاتي',
+      AppLanguage.en: 'My presets',
+      AppLanguage.es: 'Mis combinaciones',
+    },
+    'custom_presets_hint': {
+      AppLanguage.ar: 'حدد الترددات ثم احفظها هنا باسم.',
+      AppLanguage.en: 'Select bands above, then save them here under a name.',
+      AppLanguage.es: 'Selecciona bandas arriba y guárdalas aquí con un nombre.',
+    },
+    'save_preset': {
+      AppLanguage.ar: 'حفظ التحديد الحالي',
+      AppLanguage.en: 'Save current selection',
+      AppLanguage.es: 'Guardar la selección',
+    },
+    'preset_name': {
+      AppLanguage.ar: 'اسم التوليفة',
+      AppLanguage.en: 'Preset name',
+      AppLanguage.es: 'Nombre de la combinación',
+    },
+    'delete_preset_q': {
+      AppLanguage.ar: 'حذف التوليفة "{name}"؟',
+      AppLanguage.en: 'Delete the preset "{name}"?',
+      AppLanguage.es: '¿Eliminar la combinación "{name}"?',
+    },
+    'auto_reattach': {
+      AppLanguage.ar: 'إعادة الاتصال تلقائياً بعد التثبيت',
+      AppLanguage.en: 'Reconnect after a lock',
+      AppLanguage.es: 'Reconectar tras fijar bandas',
+    },
+    'lock_done': {
+      AppLanguage.ar: 'تم تطبيق: {bands}',
+      AppLanguage.en: 'Applied: {bands}',
+      AppLanguage.es: 'Aplicado: {bands}',
+    },
+    'safelock_reverted': {
+      AppLanguage.ar: 'لم يتصل الراوتر على الترددات الجديدة، فرجعت للإعداد السابق: {bands}',
+      AppLanguage.en: 'No connection on the new bands. Previous setting restored: {bands}',
+      AppLanguage.es: 'Sin conexión con las bandas nuevas. Se restauró lo anterior: {bands}',
+    },
+    'safelock_failed': {
+      AppLanguage.ar: 'لم يتصل الراوتر، ولم أستطع إرجاع الإعداد السابق. اختر "تلقائي" من التوليفات أو أعد تشغيل الراوتر.',
+      AppLanguage.en: 'No connection, and the previous setting could not be restored. Apply the AUTO preset or restart the router.',
+      AppLanguage.es: 'Sin conexión y no se pudo restaurar lo anterior. Aplica la combinación AUTO o reinicia el router.',
+    },
+    'reattach_ok': {
+      AppLanguage.ar: 'رجع الاتصال.',
+      AppLanguage.en: 'The connection is back.',
+      AppLanguage.es: 'La conexión ha vuelto.',
+    },
+    'reattach_slow': {
+      AppLanguage.ar: 'أُرسل الطلب، لكن الاتصال لم يرجع بعد.',
+      AppLanguage.en: 'Request sent, but the connection is not back yet.',
+      AppLanguage.es: 'Petición enviada, pero la conexión aún no ha vuelto.',
+    },
+    'guards_note': {
+      AppLanguage.ar: 'تعمل هذه الحراس فقط والتطبيق مفتوح أمامك، وتتوقف عند إغلاقه أو إرساله للخلفية.',
+      AppLanguage.en: 'These only work while the app is open on screen. They stop when it is closed or in the background.',
+      AppLanguage.es: 'Solo funcionan con la aplicación abierta en pantalla. Se detienen al cerrarla o en segundo plano.',
+    },
+    'band_guard_desc': {
+      AppLanguage.ar: 'يعيد آخر تثبيت عملته من التطبيق إذا غيّره الراوتر.',
+      AppLanguage.en: 'Re-applies the last lock you made here if the router changes it.',
+      AppLanguage.es: 'Vuelve a aplicar el último bloqueo hecho aquí si el router lo cambia.',
+    },
+    'guard_5g_desc': {
+      AppLanguage.ar: 'يجدد الاتصال إذا اختفى 5G بعد أن كان موجوداً، مرة كل دقيقتين كحد أقصى.',
+      AppLanguage.en: 'Reconnects when 5G was there and disappears, at most once every 2 minutes.',
+      AppLanguage.es: 'Reconecta si el 5G desaparece, como máximo una vez cada 2 minutos.',
+    },
+    'ca_keepalive_desc': {
+      AppLanguage.ar: 'يرسل حزماً صغيرة كل ثانيتين حتى لا يخمل الاتصال.',
+      AppLanguage.en: 'Sends a few tiny packets every 2 seconds so the connection does not go idle.',
+      AppLanguage.es: 'Envía paquetes mínimos cada 2 segundos para que la conexión no quede inactiva.',
+    },
+    'guard_relocked': {
+      AppLanguage.ar: 'تغيّر التثبيت، فأعدته: {bands}',
+      AppLanguage.en: 'The lock had changed and was applied again: {bands}',
+      AppLanguage.es: 'El bloqueo había cambiado y se aplicó de nuevo: {bands}',
+    },
+    'guard_gave_up': {
+      AppLanguage.ar: 'الراوتر لا يحتفظ بهذا التثبيت: {bands}. توقف الحارس إلى أن تثبّت من جديد.',
+      AppLanguage.en: 'The router does not keep this lock: {bands}. Band Guard stops until you lock again.',
+      AppLanguage.es: 'El router no mantiene este bloqueo: {bands}. El guardián se detiene hasta un nuevo bloqueo.',
+    },
+    'guard_5g_reattach': {
+      AppLanguage.ar: 'اختفى 5G، جاري تجديد الاتصال.',
+      AppLanguage.en: '5G disappeared, reconnecting.',
+      AppLanguage.es: 'El 5G desapareció, reconectando.',
+    },
+    'lock_pci': {
+      AppLanguage.ar: 'قفل الخلية',
+      AppLanguage.en: 'Lock cell',
+      AppLanguage.es: 'Fijar celda',
+    },
+    'unlock': {
+      AppLanguage.ar: 'إلغاء القفل',
+      AppLanguage.en: 'Unlock',
+      AppLanguage.es: 'Quitar',
+    },
+    'cell_lock_q': {
+      AppLanguage.ar: 'قفل الراوتر على الخلية PCI {pci} / EARFCN {earfcn}؟ إذا كانت الخلية ضعيفة أو توقفت ستنقطع الخدمة إلى أن تلغي القفل. بعض الراوترات تطبقه بعد إعادة التشغيل.',
+      AppLanguage.en: 'Lock the router to PCI {pci} / EARFCN {earfcn}? If that cell is weak or goes down, service stops until you unlock. Some routers apply this only after a restart.',
+      AppLanguage.es: '¿Fijar el router a PCI {pci} / EARFCN {earfcn}? Si esa celda falla no habrá servicio hasta quitarlo. Algunos routers lo aplican al reiniciar.',
+    },
+    'cell_lock_invalid': {
+      AppLanguage.ar: 'اكتب PCI من 0 إلى 503 ورقم EARFCN صحيحاً.',
+      AppLanguage.en: 'Enter a PCI from 0 to 503 and a valid EARFCN.',
+      AppLanguage.es: 'Escribe un PCI de 0 a 503 y un EARFCN válido.',
+    },
+    'cell_lock_sent': {
+      AppLanguage.ar: 'قبل الراوتر قفل الخلية. إذا لم يتغير شيء أعد تشغيله.',
+      AppLanguage.en: 'The router accepted the cell lock. Restart it if nothing changes.',
+      AppLanguage.es: 'El router aceptó el bloqueo de celda. Reinícialo si no cambia nada.',
+    },
+    'cell_lock_cleared': {
+      AppLanguage.ar: 'أُلغي قفل الخلية. إذا بقي عليها أعد تشغيل الراوتر.',
+      AppLanguage.en: 'Cell lock removed. Restart the router if it stays on the cell.',
+      AppLanguage.es: 'Bloqueo de celda quitado. Reinicia el router si sigue en la celda.',
+    },
+    'cell_lock_na': {
+      AppLanguage.ar: 'قفل الخلية غير متاح على هذا الراوتر.',
+      AppLanguage.en: 'Cell lock is not available on this router.',
+      AppLanguage.es: 'El bloqueo de celda no está disponible en este router.',
+    },
+    'antenna_set': {
+      AppLanguage.ar: 'منفذ الأنتينا: {mode}',
+      AppLanguage.en: 'Antenna port: {mode}',
+      AppLanguage.es: 'Puerto de antena: {mode}',
+    },
+    'sms_title': {
+      AppLanguage.ar: 'رسائل الشريحة SMS',
+      AppLanguage.en: 'SIM messages (SMS)',
+      AppLanguage.es: 'Mensajes SMS',
+    },
+    'sms_load': {
+      AppLanguage.ar: 'قراءة الرسائل',
+      AppLanguage.en: 'Read messages',
+      AppLanguage.es: 'Leer mensajes',
+    },
+    'sms_empty': {
+      AppLanguage.ar: 'لا توجد رسائل.',
+      AppLanguage.en: 'No messages.',
+      AppLanguage.es: 'No hay mensajes.',
+    },
+    'sms_delete_q': {
+      AppLanguage.ar: 'حذف هذه الرسالة من الراوتر؟ لا يمكن استرجاعها.',
+      AppLanguage.en: 'Delete this message from the router? It cannot be restored.',
+      AppLanguage.es: '¿Eliminar este mensaje del router? No se puede recuperar.',
+    },
+    'timeout': {
+      AppLanguage.ar: 'انتهت المهلة',
+      AppLanguage.en: 'Timeout',
+      AppLanguage.es: 'Sin respuesta',
+    },
+    'unavailable': {
+      AppLanguage.ar: 'غير متاح',
+      AppLanguage.en: 'Unavailable',
+      AppLanguage.es: 'No disponible',
+    },
+    'unnamed_client': {
+      AppLanguage.ar: 'جهاز',
+      AppLanguage.en: 'Client',
+      AppLanguage.es: 'Cliente',
+    },
   };
+
+  @visibleForTesting
+  static Map<String, Map<AppLanguage, String>> get table => _table;
 
   static String of(AppLanguage lang, String key) {
     return _table[key]?[lang] ?? _table[key]?[AppLanguage.en] ?? key;
   }
+
+  /// Fills `{name}` placeholders. In Arabic each value is isolated, so band lists keep their order.
+  static String format(AppLanguage lang, String key, Map<String, String> args) => of(lang, key).replaceAllMapped(
+        RegExp(r'\{(\w+)\}'),
+        (m) => lang.isRtl ? '\u2068${args[m[1]]}\u2069' : '${args[m[1]]}',
+      );
 }

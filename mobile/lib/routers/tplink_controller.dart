@@ -402,14 +402,13 @@ class TpLinkController implements RouterController {
   Future<List<Map<String, dynamic>>> _readOptionalFull(String op, String oid, String stack) async {
     try {
       return await _execAct(op, oid, stack, const [], requireData: false);
-    } on TpLinkSessionExpiredException {
-      rethrow;
-    } on TpLinkAuthException {
-      rethrow;
-    } catch (_) {
-      return const [];
+    } on TpLinkActException {
+      return const []; // object missing on this firmware
     }
   }
+
+  /// Address of one row in a list object. Firmwares name the field either way.
+  static String? _stackOf(Map<String, dynamic> row) => (row['stack'] ?? row['__stack'])?.toString();
 
   static bool _isSentinel(Object? v) {
     final s = v?.toString().trim() ?? '';
@@ -472,7 +471,6 @@ class TpLinkController implements RouterController {
 
   @override
   Future<UnifiedSignal> getSignal() => _withSession(() async {
-        final links = await _readOptionalFull('go', 'DEV2_LTE_LINK_CFG', lteStack);
         final intfs = await _readOptionalFull('go', 'DEV2_XTP_LTE_INTF_CFG', lteStack);
         final nets = await _readOptionalFull('go', 'DEV2_LTE_NET_STATUS', lteStack);
         final rawCells = await _readOptionalFull('gl', 'DEV2_LTE_SERVING_CELL_INFO', listStack);
@@ -488,7 +486,8 @@ class TpLinkController implements RouterController {
         var cellId = '--';
 
         for (final entry in parsed) {
-          if (cellId == '--' && entry.cid.isNotEmpty) cellId = entry.cid;
+          // The LTE anchor identifies the tower; an NR cell id is only used when there is no LTE.
+          if (entry.cid.isNotEmpty && (cellId == '--' || (entry.nt != 8 && entry.status == '1'))) cellId = entry.cid;
           if (entry.nt == 8) {
             if (entry.status == '1' && nrPcell == null) {
               nrPcell = entry.cell;
@@ -520,10 +519,6 @@ class TpLinkController implements RouterController {
         final tx = int.tryParse(intf['curTxSpeed']?.toString().trim() ?? '') ?? 0;
         final totalCarriers =
             (ltePcell != null ? 1 : 0) + lteScells.length + (nrPcell != null ? 1 : 0) + nrScells.length;
-
-        if (links.isEmpty && totalCarriers == 0) {
-          // returns valid empty signal snapshot
-        }
 
         return UnifiedSignal(
           bandDisplay: bandParts.isNotEmpty ? bandParts.join(' + ') : 'Auto',
@@ -563,15 +558,8 @@ class TpLinkController implements RouterController {
   @override
   Future<bool> applyBands({required String lteHex, List<int> nrBands = const [], String mode = '00'}) =>
       _withSession(() async {
-        const modeNames = {
-          '00': '5G/4G',
-          '03': '4G Only',
-          '08': '5G Only',
-          '5G Preferred': '5G Preferred',
-          '4G Preferred': '4G Preferred',
-          '3G Only': '3G Only',
-        };
-        final netMode = modeNames[mode] ?? '5G/4G';
+        // A restored lock carries the router's own mode name, which goes back unchanged.
+        final netMode = const {'00': '5G/4G', '03': '4G Only', '08': '5G Only'}[mode] ?? mode;
         final bands4g = hexToBandNumbers(lteHex);
         final isAuto = lteHex.trim().toUpperCase() == 'AUTO' && nrBands.isEmpty;
 
@@ -588,45 +576,120 @@ class TpLinkController implements RouterController {
               ? formatExAttrs({'selectedMode': '1'})
               : formatExAttrs({'selectedMode': '2', 'selectedBand': selectedBand});
           await _execAct('so', 'DEV2_LTE_BAND_SEARCH', lteStack, bsAttrs, requireData: false);
+
+          final check = (await _execAct('go', 'DEV2_LTE_BAND_SEARCH', lteStack, const [])).first;
+          final gotMode = (check['selectedMode'] ?? '').toString().trim();
+          final gotBand = (check['selectedBand'] ?? '').toString().trim().toUpperCase();
+          final manual = !isAuto && selectedBand.isNotEmpty;
+          String sorted(String bands) => (bands.split(';')..sort()).join(';');
+          if (gotMode != (manual ? '2' : '1') || (manual && sorted(gotBand) != sorted(selectedBand))) {
+            throw TpLinkActException('The router did not keep the new bands (it reports "$gotBand")',
+                code: 'READBACK_MISMATCH', oid: 'DEV2_LTE_BAND_SEARCH');
+          }
         }
         return true;
       });
 
   @override
-  Future<bool> reattachWan({Duration pollInterval = const Duration(milliseconds: 250), int maxPolls = 12}) =>
-      _withSession(() async {
-        final initLinks = await _readOptionalFull('go', 'DEV2_LTE_LINK_CFG', lteStack);
-        final initSt = initLinks.isNotEmpty ? (initLinks.first['connectStatus']?.toString().trim() ?? '') : '';
-        final targetConnected = connectedLinkStates.contains(initSt) ? {initSt} : connectedLinkStates;
-
-        await _execAct(
-          'so',
-          'DEV2_LTE_WAN_CFG',
-          lteStack,
-          formatExAttrs({'dataSwitchStatusBackup': '0', 'profileAction': '0'}),
-          requireData: false,
+  Future<BandLock?> getBandLock() => _withSession(() async {
+        final search = (await _execAct('go', 'DEV2_LTE_BAND_SEARCH', lteStack, const [])).first;
+        final wan = (await _execAct('go', 'DEV2_LTE_WAN_CFG', lteStack, const [])).first;
+        final mode = (wan['networkPreferredModeSelected'] ?? '').toString().trim();
+        final manual = (search['selectedMode'] ?? '').toString().trim() == '2';
+        final bands = manual ? (search['selectedBand'] ?? '').toString().toUpperCase().split(';') : const <String>[];
+        List<int> pick(String prefix) =>
+            [for (final b in bands) if (b.trim().startsWith(prefix)) ?int.tryParse(b.trim().substring(1))];
+        return BandLock(
+          lteHex: bandsToHex(pick('B')),
+          nrBands: pick('N'),
+          mode: mode.isEmpty ? '5G/4G' : mode,
         );
-        for (var i = 0; i < maxPolls; i++) {
-          final links = await _readOptionalFull('go', 'DEV2_LTE_LINK_CFG', lteStack);
-          final st = links.isNotEmpty ? (links.first['connectStatus']?.toString().trim() ?? '') : '';
-          if (disconnectedLinkStates.contains(st)) break;
-          if (pollInterval > Duration.zero) await Future<void>.delayed(pollInterval);
-        }
+      });
 
-        await _execAct(
-          'so',
-          'DEV2_LTE_WAN_CFG',
-          lteStack,
-          formatExAttrs({'dataSwitchStatusBackup': '1', 'profileAction': '0'}),
-          requireData: false,
-        );
-        for (var i = 0; i < maxPolls; i++) {
-          final links = await _readOptionalFull('go', 'DEV2_LTE_LINK_CFG', lteStack);
-          final st = links.isNotEmpty ? (links.first['connectStatus']?.toString().trim() ?? '') : '';
-          if (targetConnected.contains(st)) return true;
-          if (pollInterval > Duration.zero) await Future<void>.delayed(pollInterval);
+  Future<String> _linkState() async {
+    final links = await _readOptionalFull('go', 'DEV2_LTE_LINK_CFG', lteStack);
+    return links.isEmpty ? '' : (links.first['connectStatus'] ?? '').toString().trim();
+  }
+
+  @override
+  Future<bool> isAttached() => _withSession(() async => connectedLinkStates.contains(await _linkState()));
+
+  @override
+  Future<void> lockCell({required String pci, required String earfcn, bool enable = true}) =>
+      Future.error(UnsupportedError(capabilities.cellLockReason));
+
+  /// Message pages of 8, newest first. The router serves whichever page was selected last.
+  Future<List<Map<String, dynamic>>> _smsPage(int page) async {
+    await _execAct('so', 'DEV2_LTE_SMS_RECVMSGBOX', listStack, formatExAttrs({'pageNumber': '$page'}),
+        requireData: false);
+    return _execAct(
+      'gl',
+      'DEV2_LTE_SMS_RECVMSGENTRY',
+      listStack,
+      formatExAttrs({'index': '', 'from': '', 'content': '', 'receivedTime': '', 'unread': ''}),
+      requireData: false,
+    );
+  }
+
+  Future<int> _smsPageCount() async {
+    final box = await _execAct('go', 'DEV2_LTE_SMS_RECVMSGBOX', listStack, const [], requireData: false);
+    final total = box.isEmpty ? 0 : int.tryParse((box.first['totalNumber'] ?? '').toString()) ?? 0;
+    return (total / 8).ceil();
+  }
+
+  @override
+  Future<List<SmsMessage>> getSms() => _withSession(() async {
+        final pages = await _smsPageCount();
+        return [
+          for (var page = 1; page <= pages && page <= 6; page++)
+            for (final m in await _smsPage(page))
+              SmsMessage(
+                id: (m['index'] ?? '').toString(),
+                phone: (m['from'] ?? '').toString(),
+                date: (m['receivedTime'] ?? '').toString().replaceFirst('T', ' '),
+                content: (m['content'] ?? '').toString(),
+                unread: m['unread']?.toString() == '1',
+              ),
+        ];
+      });
+
+  @override
+  Future<void> deleteSms(String id) => _withSession(() async {
+        final pages = await _smsPageCount();
+        for (var page = 1; page <= pages; page++) {
+          for (final m in await _smsPage(page)) {
+            if ((m['index'] ?? '').toString() != id) continue;
+            final stack = _stackOf(m);
+            if (stack == null) break;
+            await _execAct('do', 'DEV2_LTE_SMS_RECVMSGENTRY', stack, const [], requireData: false);
+            return;
+          }
         }
-        return false;
+        throw TpLinkActException('SMS not found', code: '9805', oid: 'DEV2_LTE_SMS_RECVMSGENTRY');
+      });
+
+  @override
+  Future<bool> reattachWan({Duration pollInterval = const Duration(seconds: 1)}) => _withSession(() async {
+        await toggleMobileData(
+          set: (on) => _execAct(
+            'so',
+            'DEV2_LTE_WAN_CFG',
+            lteStack,
+            formatExAttrs({'dataSwitchStatusBackup': on ? '1' : '0', 'profileAction': '0'}),
+            requireData: false,
+          ),
+          waitForDrop: () => pollUntil(
+            () async => disconnectedLinkStates.contains(await _linkState()),
+            timeout: pollInterval * 10,
+            interval: pollInterval,
+          ),
+          retryDelay: pollInterval * 2,
+        );
+        return pollUntil(
+          () async => connectedLinkStates.contains(await _linkState()),
+          timeout: pollInterval * 30,
+          interval: pollInterval,
+        );
       });
 
   Future<List<NativeBandEntry>> scanNativeBands({
@@ -661,7 +724,8 @@ class TpLinkController implements RouterController {
         throw TpLinkActException('Native band scan timed out', code: 'SCAN_TIMEOUT', oid: 'DEV2_LTE_BAND_SEARCH');
       });
 
-  Future<bool> setAntennaMode(String mode) {
+  @override
+  Future<void> setAntennaMode(String mode) {
     final norm = mode.trim().toLowerCase();
     final target = switch (norm) {
       '0' || 'internal' => '0',
@@ -672,7 +736,10 @@ class TpLinkController implements RouterController {
       await _execAct('so', 'DEV2_LTE_WAN_CFG', lteStack, formatExAttrs({'antennaType': target, 'profileAction': '0'}),
           requireData: false);
       final check = await _execAct('go', 'DEV2_LTE_WAN_CFG', lteStack, const [], requireData: true);
-      return check.first['antennaType']?.toString().trim() == target;
+      if (check.first['antennaType']?.toString().trim() != target) {
+        throw TpLinkActException('The router did not switch the antenna',
+            code: 'READBACK_MISMATCH', oid: 'DEV2_LTE_WAN_CFG');
+      }
     });
   }
 
@@ -716,9 +783,13 @@ class TpLinkController implements RouterController {
         if (row == null) {
           throw TpLinkActException('Full-Cone NAT not supported', code: '9804', oid: 'DEV2_NAT_INTFSET');
         }
-        final stack = (row['__stack'] ?? listStack).toString();
+        final stack = _stackOf(row) ?? listStack;
         await _execAct('so', 'DEV2_NAT_INTFSET', stack, formatExAttrs({'X_TP_FullconeNATEnabled': val}),
             requireData: false);
+        if ((await getFullconeNat()).enabled != enable) {
+          throw TpLinkActException('The router did not keep the Full-Cone NAT setting',
+              code: 'READBACK_MISMATCH', oid: 'DEV2_NAT_INTFSET');
+        }
         return true;
       });
 

@@ -6,11 +6,13 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:xml/xml.dart';
 
 import '../core/constants.dart';
 import '../core/lan_http_client.dart';
 import 'router_models.dart';
+import 'tplink_ex_crypto.dart' show bandsToHex, hexToBandNumbers;
 
 typedef HuaweiTransport = Future<({int statusCode, String body, Map<String, String> headers})> Function(
   String method,
@@ -32,6 +34,10 @@ class HuaweiController implements RouterController {
     required String ip,
     required this.password,
     this.username = 'admin',
+    this.autoHex = '7fffffffffffffff',
+    this.nrAutoHex = '7fffffffffffffff',
+    this.netBand = '3fffffff',
+    this.pollInterval = const Duration(seconds: 1),
     HuaweiTransport? transport,
     LanHttpClient? httpClient,
   })  : ip = ip.trim().replaceAll(RegExp(r'^https?://'), '').replaceAll('/', ''),
@@ -40,7 +46,7 @@ class HuaweiController implements RouterController {
   }
 
   static const Set<String> sessionErrorCodes = {'125002', '125003'};
-  static const Set<String> authRejectCodes = {'108006', '108007'};
+  static const Set<String> authRejectCodes = {'108001', '108002', '108006', '108007', '115002'};
   static const Map<int, String> lte12BandsDecode = {
     0: 'B1',
     2: 'B3',
@@ -55,10 +61,17 @@ class HuaweiController implements RouterController {
     41: 'B42',
     42: 'B43',
   };
+  static const List<String> _cellLockPaths = ['net/lock-freq', 'ntwk/celllock', 'net/cell-lock'];
 
   final String ip;
   final String password;
   final String username;
+
+  /// Masks that mean "every band" on this model, sent when the user picks auto.
+  final String autoHex;
+  final String nrAutoHex;
+  final String netBand;
+  final Duration pollInterval;
   final LanHttpClient? _ownedClient;
   late final HuaweiTransport _transport;
 
@@ -72,8 +85,7 @@ class HuaweiController implements RouterController {
 
   @override
   RouterCapabilities get capabilities => RouterCapabilities(
-        cellLock: _capabilityCache[('POST', 'net/cell-lock')] != 'permission_gated' &&
-            _capabilityCache[('POST', 'net/cell-lock')] != 'unsupported',
+        cellLock: !_cellLockPaths.every((p) => {'permission_gated', 'unsupported'}.contains(getCapability('POST', p))),
         cellLockReason: 'Huawei/Brovi firmware may gate cell lock with 100003 or -1.',
         dmzUpnp: true,
         simPinWrite: true,
@@ -103,31 +115,55 @@ class HuaweiController implements RouterController {
     });
   }
 
-  void _captureHeaders(Map<String, String> headers) {
+  void _captureCookie(Map<String, String> headers) {
     final clean = headers['set-cookie-clean'];
     if (clean != null && clean.isNotEmpty) {
       _cookie = clean;
-    } else {
-      final sc = headers['set-cookie'];
-      if (sc != null && sc.isNotEmpty) {
-        final parts = sc.split(',').map((s) => s.split(';').first.trim()).where((s) => s.contains('='));
-        if (parts.isNotEmpty) _cookie = parts.join('; ');
-      }
+      return;
     }
-    final tok1 = headers['__requestverificationtokenone'];
-    final tok2 = headers['__requestverificationtokentwo'];
-    final tokSingle = headers['__requestverificationtoken'];
-    if (tok1 != null && tok1.isNotEmpty) _tokens.add(tok1);
-    if (tok2 != null && tok2.isNotEmpty) _tokens.add(tok2);
-    if ((tok1 == null && tok2 == null) && tokSingle != null && tokSingle.isNotEmpty) {
-      _tokens.add(tokSingle);
-    }
+    final sc = headers['set-cookie'];
+    if (sc == null || sc.isEmpty) return;
+    final parts = sc.split(',').map((s) => s.split(';').first.trim()).where((s) => s.contains('='));
+    if (parts.isNotEmpty) _cookie = parts.join('; ');
   }
 
-  Map<String, String> _headers({bool withToken = false}) => {
+  Future<String> _get(Uri uri) async {
+    final resp = await _transport('GET', uri, {if (_cookie.isNotEmpty) 'Cookie': _cookie}, null);
+    _captureCookie(resp.headers);
+    return resp.body;
+  }
+
+  /// One POST with the CSRF token rules of the web UI: a queued token is used once,
+  /// the last one is kept until the router hands out a new one.
+  Future<String> _post(String path, String requestXml, {bool refreshTokens = false}) async {
+    final token = _tokens.isEmpty ? null : _tokens.first;
+    if (_tokens.length > 1) _tokens.removeAt(0);
+    final resp = await _transport(
+      'POST',
+      _uri(path),
+      {
         if (_cookie.isNotEmpty) 'Cookie': _cookie,
-        if (withToken && _tokens.isNotEmpty) '__RequestVerificationToken': _tokens.removeAt(0),
-      };
+        '__RequestVerificationToken': ?token,
+      },
+      '<?xml version="1.0" encoding="UTF-8"?><request>$requestXml</request>',
+    );
+    _captureCookie(resp.headers);
+    final h = resp.headers;
+    final fresh = [
+      for (final t in [
+        h['__requestverificationtokenone'] ?? h['__requestverificationtoken'],
+        h['__requestverificationtokentwo'],
+      ])
+        if (t != null && t.isNotEmpty) t,
+    ];
+    if (refreshTokens) _tokens.clear();
+    if (fresh.isNotEmpty) {
+      _tokens
+        ..remove(token)
+        ..addAll(fresh);
+    }
+    return resp.body;
+  }
 
   static Map<String, String> parseFlatXml(String xmlBody) {
     final doc = XmlDocument.parse(xmlBody);
@@ -148,6 +184,14 @@ class HuaweiController implements RouterController {
     return null;
   }
 
+  static Map<String, String> _tryFlatXml(String body) {
+    try {
+      return extractErrorCode(body) == null ? parseFlatXml(body) : const {};
+    } catch (_) {
+      return const {};
+    }
+  }
+
   /// Pure Dart PBKDF2-HMAC-SHA256 for Huawei SCRAM-SHA256 login.
   static Uint8List pbkdf2HmacSha256(String secret, Uint8List salt, int iterations) {
     final hmac = Hmac(sha256, utf8.encode(secret));
@@ -164,174 +208,387 @@ class HuaweiController implements RouterController {
     return out;
   }
 
-  @override
-  Future<void> connect() async {
-    final tokResp = await _transport('GET', _uri('webserver/SesTokInfo'), const {}, null);
-    _captureHeaders(tokResp.headers);
-    final sesMap = parseFlatXml(tokResp.body);
-    if ((sesMap['SesInfo'] ?? '').isNotEmpty) _cookie = sesMap['SesInfo']!;
-    if ((sesMap['TokInfo'] ?? '').isNotEmpty) _tokens.add(sesMap['TokInfo']!);
-
-    final rng = Random.secure();
-    final nonce = List.generate(32, (_) => rng.nextInt(16).toRadixString(16)).join();
-    final challengeBody =
-        '<request><username>$username</username><firstnonce>$nonce</firstnonce><mode>1</mode></request>';
-    final chResp = await _transport('POST', _uri('user/challenge_login'), _headers(withToken: true), challengeBody);
-    _captureHeaders(chResp.headers);
-    final chErr = extractErrorCode(chResp.body);
-    if (chErr != null) {
-      if (authRejectCodes.contains(chErr)) {
-        throw HuaweiApiException('Huawei credentials rejected ($chErr)', code: chErr);
-      }
-      throw HuaweiApiException('Huawei challenge_login error $chErr', code: chErr);
-    }
-
-    final chXml = parseFlatXml(chResp.body);
-    final saltHex = chXml['salt'] ?? '';
-    final iter = int.tryParse(chXml['iterations'] ?? '100') ?? 100;
-    final serverNonce = chXml['servernonce'] ?? '';
-    final saltBytes = Uint8List.fromList([
+  /// Client proof for the firmware's SCRAM login. HMAC key and message are swapped compared
+  /// to RFC 5802; the RFC order is rejected with 108006.
+  static String scramClientProof({
+    required String password,
+    required String saltHex,
+    required int iterations,
+    required String clientNonce,
+    required String serverNonce,
+  }) {
+    final salt = Uint8List.fromList([
       for (var i = 0; i + 1 < saltHex.length; i += 2) int.parse(saltHex.substring(i, i + 2), radix: 16),
     ]);
-    final salted = pbkdf2HmacSha256(password, saltBytes, iter);
-    final clientKey = Hmac(sha256, salted).convert(utf8.encode('Client Key')).bytes;
+    final salted = pbkdf2HmacSha256(password, salt, iterations);
+    final clientKey = Hmac(sha256, utf8.encode('Client Key')).convert(salted).bytes;
     final storedKey = sha256.convert(clientKey).bytes;
-    final authMsg = '$nonce,$serverNonce,$serverNonce';
-    final sig = Hmac(sha256, storedKey).convert(utf8.encode(authMsg)).bytes;
-    final proof = Uint8List(clientKey.length);
-    for (var i = 0; i < proof.length; i++) {
-      proof[i] = clientKey[i] ^ sig[i];
-    }
-    final proofHex = proof.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-    final authBody =
-        '<request><clientproof>$proofHex</clientproof><finalnonce>$serverNonce</finalnonce></request>';
-    final authResp = await _transport('POST', _uri('user/authentication_login'), _headers(withToken: true), authBody);
-    _captureHeaders(authResp.headers);
-    final authErr = extractErrorCode(authResp.body);
-    if (authErr != null) {
-      throw HuaweiApiException('Huawei authentication_login failed ($authErr)', code: authErr);
-    }
+    final sig = Hmac(sha256, utf8.encode('$clientNonce,$serverNonce,$serverNonce')).convert(storedKey).bytes;
+    return [
+      for (var i = 0; i < clientKey.length; i++) (clientKey[i] ^ sig[i]).toRadixString(16).padLeft(2, '0'),
+    ].join();
   }
 
-  Future<String> _request(String method, String path, {String? body, int retries = 1}) async {
-    final key = (method.toUpperCase(), path);
+  /// `Password` value of the older `user/login` call for password_type 4.
+  static String legacyPasswordHash(String username, String password, String token) {
+    String h(String s) => base64Encode(utf8.encode(sha256.convert(utf8.encode(s)).toString()));
+    return h('$username${h(password)}$token');
+  }
+
+  Future<void> _loadTokens() async {
+    _tokens.clear();
+    final home = await _get(Uri.parse('http://$ip/'));
+    _tokens.addAll(RegExp(r'name="csrf_token"\s+content="(\S+?)"').allMatches(home).map((m) => m.group(1)!));
+    if (_tokens.isNotEmpty) return;
+    final direct = _tryFlatXml(await _get(_uri('webserver/token')))['token'] ?? '';
+    if (direct.isNotEmpty) {
+      _tokens.add(direct);
+      return;
+    }
+    final ses = _tryFlatXml(await _get(_uri('webserver/SesTokInfo')));
+    if ((ses['SesInfo'] ?? '').isNotEmpty) _cookie = ses['SesInfo']!;
+    if ((ses['TokInfo'] ?? '').isNotEmpty) _tokens.add(ses['TokInfo']!);
+  }
+
+  void _checkLogin(String step, String body) {
+    final err = extractErrorCode(body);
+    if (err == null) return;
+    throw HuaweiApiException(
+      authRejectCodes.contains(err) ? 'Huawei credentials rejected ($err)' : 'Huawei $step error $err',
+      code: err,
+    );
+  }
+
+  @override
+  Future<void> connect() async {
+    _cookie = '';
+    await _loadTokens();
+    final stateLogin = _tryFlatXml(await _get(_uri('user/state-login')));
+    final passwordType = stateLogin['password_type'] ?? '4';
+    if (passwordType == '4' && await _loginScram()) return;
+
+    if (_tokens.isEmpty) await _loadTokens();
+    final value = passwordType == '4'
+        ? legacyPasswordHash(username, password, _tokens.firstOrNull ?? '')
+        : base64Encode(utf8.encode(password));
+    _checkLogin(
+      'user/login',
+      await _post(
+        'user/login',
+        '<Username>$username</Username><Password>$value</Password><password_type>$passwordType</password_type>',
+        refreshTokens: true,
+      ),
+    );
+  }
+
+  /// Returns false when the firmware has no challenge login, so the older call can be used.
+  Future<bool> _loginScram() async {
+    final rng = Random.secure();
+    final nonce = List.generate(64, (_) => rng.nextInt(16).toRadixString(16)).join();
+    final challenge = await _post(
+      'user/challenge_login',
+      '<username>$username</username><firstnonce>$nonce</firstnonce><mode>1</mode>',
+      refreshTokens: true,
+    );
+    final err = extractErrorCode(challenge);
+    if (err == '100002' || err == '100003') return false;
+    _checkLogin('challenge_login', challenge);
+    final ch = _tryFlatXml(challenge);
+    final serverNonce = ch['servernonce'] ?? '';
+    if ((ch['salt'] ?? '').isEmpty || serverNonce.isEmpty) return false;
+
+    final proof = scramClientProof(
+      password: password,
+      saltHex: ch['salt']!,
+      iterations: int.tryParse(ch['iterations'] ?? '') ?? 100,
+      clientNonce: nonce,
+      serverNonce: serverNonce,
+    );
+    _checkLogin(
+      'authentication_login',
+      await _post(
+        'user/authentication_login',
+        '<clientproof>$proof</clientproof><finalnonce>$serverNonce</finalnonce>',
+        refreshTokens: true,
+      ),
+    );
+    return true;
+  }
+
+  Future<String> _request(String method, String path, {String body = '', int retries = 1}) async {
+    final key = (method, path);
+    // Only reads are skipped from cache: a write can fail for one band set and work for the next.
     final cached = _capabilityCache[key];
-    if (cached == 'permission_gated' || cached == 'unsupported') {
+    if (method == 'GET' && (cached == 'permission_gated' || cached == 'unsupported')) {
       throw HuaweiApiException('$path is $cached (cached)', code: cached!);
     }
 
-    final resp = await _transport(method, _uri(path), _headers(withToken: method == 'POST'), body);
-    _captureHeaders(resp.headers);
-    final err = extractErrorCode(resp.body);
-    if (err != null) {
-      if (err == '100003') {
-        _capabilityCache[key] = 'permission_gated';
-        throw HuaweiApiException('$path permission gated (100003)', code: '100003');
-      }
-      if (err == '-1') {
-        _capabilityCache[key] = 'unsupported';
-        throw HuaweiApiException('$path unsupported (-1)', code: '-1');
-      }
-      if (sessionErrorCodes.contains(err) && retries > 0) {
-        await connect();
-        return _request(method, path, body: body, retries: retries - 1);
-      }
-      throw HuaweiApiException('$path failed ($err)', code: err);
+    final resp = method == 'GET' ? await _get(_uri(path)) : await _post(path, body);
+    final err = extractErrorCode(resp);
+    if (err == null) return resp;
+    // 100003 means "not allowed" on a live session, but also "logged out" on a dead one.
+    final expired = sessionErrorCodes.contains(err) ||
+        (err == '100003' && (_tryFlatXml(await _get(_uri('user/state-login')))['State'] ?? '0') != '0');
+    if (expired && retries > 0) {
+      await connect();
+      return _request(method, path, body: body, retries: retries - 1);
     }
-    return resp.body;
+    if (err == '100003') {
+      _capabilityCache[key] = 'permission_gated';
+      throw HuaweiApiException('$path permission gated (100003)', code: err);
+    }
+    if (err == '-1' || err == '100002') {
+      _capabilityCache[key] = 'unsupported';
+      throw HuaweiApiException('$path unsupported ($err)', code: err);
+    }
+    throw HuaweiApiException('$path failed ($err)', code: err);
+  }
+
+  /// Extra telemetry that some firmwares lack. API errors give an empty map; network errors pass through.
+  Future<Map<String, String>> _optional(String path) async {
+    try {
+      return parseFlatXml(await _request('GET', path));
+    } on HuaweiApiException {
+      return const {};
+    } on XmlException {
+      return const {};
+    }
   }
 
   static List<String> decode7A0080800D5() => lte12BandsDecode.values.toList(growable: false);
 
+  static String? _clean(String? v) {
+    final s = v?.trim() ?? '';
+    return s.isEmpty || s == '--' || s.toLowerCase() == 'none' ? null : s;
+  }
+
+  static int? _bandwidthMhz(String? raw) {
+    final n = double.tryParse(RegExp(r'\d+(\.\d+)?').stringMatch(raw ?? '') ?? '');
+    if (n == null || n <= 0) return null;
+    return (n >= 1000 ? n / 1000 : n).round(); // some firmwares report kHz
+  }
+
+  /// Records of device/seccellinfo: `arfcn,band,bandwidth,pci,rsrp,rsrq,rssi,sinr;`
+  static List<CarrierCell> parseSecCells(String? raw, {required bool nr}) => [
+        for (final record in (raw ?? '').split(';'))
+          if (record.split(',').map((x) => x.trim()).toList() case final f when f.length >= 4)
+            CarrierCell(
+              bandLabel: '${nr ? 'n' : 'B'}${f[1].replaceAll(RegExp(r'\D'), '')}',
+              arfcn: _clean(f[0]),
+              dlBwMhz: _bandwidthMhz(f[2]),
+              pci: _clean(f[3]),
+              rsrp: f.length > 4 ? _clean(f[4]) : null,
+              rsrq: f.length > 5 ? _clean(f[5]) : null,
+              sinr: f.length > 7 ? _clean(f[7]) : null,
+            ),
+      ];
+
+  static String _primaryLteBand(Map<String, String> sig) {
+    final info = RegExp(r'B?(\d+)', caseSensitive: false).firstMatch(_clean(sig['bandInfo']) ?? '');
+    if (info != null) return info.group(1)!;
+    final band = _clean(sig['band']) ?? '';
+    // e.g. 20MHz@9310(B28) + 100MHz@640704(N77), or just 3 / B3 on older firmware
+    return RegExp(r'\(B(\d+)\)', caseSensitive: false).firstMatch(band)?.group(1) ??
+        RegExp(r'^B?(\d+)$', caseSensitive: false).firstMatch(band)?.group(1) ??
+        '';
+  }
+
   @override
   Future<UnifiedSignal> getSignal() async {
-    final sigXml = await _request('GET', 'device/signal');
-    final sig = parseFlatXml(sigXml);
+    final sig = parseFlatXml(await _request('GET', 'device/signal'));
+    final sec = await _optional('device/seccellinfo');
+    final status = await _optional('monitoring/status');
+    final traffic = await _optional('monitoring/traffic-statistics');
 
-    var endcActive = false;
-    try {
-      final mon = parseFlatXml(await _request('GET', 'monitoring/status'));
-      endcActive = mon['EndcStatus'] == '1';
-    } catch (_) {}
+    final lteBand = _primaryLteBand(sig);
+    final rsrp4 = _clean(sig['rsrp']);
+    final ltePcell = lteBand.isEmpty && rsrp4 == null
+        ? null
+        : CarrierCell(
+            bandLabel: lteBand.isEmpty ? 'LTE' : 'B$lteBand',
+            dlBwMhz: _bandwidthMhz(sig['dlbandwidth']),
+            pci: _clean(sig['pci']),
+            rsrp: rsrp4,
+            rsrq: _clean(sig['rsrq']),
+            sinr: _clean(sig['sinr']),
+          );
+    final lteScells = parseSecCells(sec['lteseccell_list'], nr: false);
 
-    final nrScells = <CarrierCell>[];
-    try {
-      final secDoc = XmlDocument.parse(await _request('GET', 'device/seccellinfo'));
-      for (final node in secDoc.findAllElements('nrseccell_list').expand((e) => e.childElements)) {
-        final b = node.getElement('band')?.innerText.trim() ?? '';
-        if (b.isNotEmpty) {
-          nrScells.add(CarrierCell(
-            bandLabel: b.startsWith('N') || b.startsWith('n') ? 'n${b.substring(1)}' : 'n$b',
-            dlBwMhz: int.tryParse(node.getElement('nrdlbandwidth')?.innerText.trim() ?? ''),
-            pci: node.getElement('pci')?.innerText.trim(),
-            rsrp: node.getElement('nrrsrp')?.innerText.trim(),
-            rsrq: node.getElement('nrrsrq')?.innerText.trim(),
-            sinr: node.getElement('nrsinr')?.innerText.trim(),
-          ));
-        }
-      }
-    } catch (_) {}
+    final nrCells = parseSecCells(sec['nrseccell_list'], nr: true);
+    CarrierCell? nrPcell;
+    if (nrCells.isNotEmpty) {
+      final main = nrCells.indexWhere((c) => c.arfcn != null && c.arfcn == _clean(sig['nrearfcn']));
+      nrPcell = nrCells.removeAt(main < 0 ? 0 : main);
+    } else if (_clean(sig['nrrsrp']) != null) {
+      nrPcell = CarrierCell(
+        bandLabel: 'NR',
+        dlBwMhz: _bandwidthMhz(sig['nrdlbandwidth']),
+        rsrp: _clean(sig['nrrsrp']),
+        rsrq: _clean(sig['nrrsrq']),
+        sinr: _clean(sig['nrsinr']),
+        ri: _clean(sig['nrrank']),
+        cqi: _clean(sig['nrcqi0']),
+      );
+    }
 
-    // Extract primary LTE band from bandInfo (avoid corrupting composite band string)
-    final bandInfo = sig['bandInfo'] ?? '';
-    final bandDisplay = (sig['band'] ?? '').isNotEmpty ? sig['band']! : (bandInfo.isNotEmpty ? bandInfo : 'Auto');
-    final hasNr = (sig['nrrsrp'] ?? '').isNotEmpty || endcActive;
+    final isEndc = status['EndcStatus'] == '1' || (ltePcell != null && nrPcell != null);
+    final labels = {
+      if (lteBand.isNotEmpty) 'B$lteBand',
+      ...lteScells.map((c) => c.bandLabel),
+      ?nrPcell?.bandLabel,
+      ...nrCells.map((c) => c.bandLabel),
+    };
+    final earfcn = RegExp(r'DL\s*:\s*(\d+)', caseSensitive: false).firstMatch(sig['earfcn'] ?? '')?.group(1) ??
+        RegExp(r'\d+').stringMatch(sig['earfcn'] ?? '');
 
     return UnifiedSignal(
-      bandDisplay: bandDisplay,
-      rsrp4g: sig['rsrp'] ?? '--',
-      rsrq4g: sig['rsrq'] ?? '--',
-      sinr4g: sig['sinr'] ?? '--',
-      rsrp5g: sig['nrrsrp'] ?? '--',
-      rsrq5g: sig['nrrsrq'] ?? '--',
-      sinr5g: sig['nrsinr'] ?? '--',
-      isEndc: endcActive || (bandInfo.isNotEmpty && hasNr),
-      techBadge: (endcActive || hasNr) ? '5G EN-DC' : '4G LTE',
-      cellId: sig['cell_id'] ?? '--',
-      pci: sig['pci'] ?? '--',
-      earfcn: sig['earfcn'] ?? '--',
-      ltePcell: bandInfo.isNotEmpty ? CarrierCell(bandLabel: bandInfo, rsrp: sig['rsrp'], rsrq: sig['rsrq'], sinr: sig['sinr']) : null,
-      nrPcell: hasNr
-          ? CarrierCell(
-              bandLabel: 'NR',
-              rsrp: sig['nrrsrp'],
-              rsrq: sig['nrrsrq'],
-              sinr: sig['nrsinr'],
-              ri: sig['nrrank'],
-              cqi: sig['nrcqi0'],
-            )
-          : null,
-      nrScells: nrScells,
+      bandDisplay: labels.isEmpty ? 'Auto' : labels.join(' + '),
+      rsrp4g: rsrp4 ?? '--',
+      rsrq4g: _clean(sig['rsrq']) ?? '--',
+      sinr4g: _clean(sig['sinr']) ?? '--',
+      rsrp5g: nrPcell?.rsrp ?? _clean(sig['nrrsrp']) ?? '--',
+      rsrq5g: nrPcell?.rsrq ?? _clean(sig['nrrsrq']) ?? '--',
+      sinr5g: nrPcell?.sinr ?? _clean(sig['nrsinr']) ?? '--',
+      isEndc: isEndc,
+      techBadge: isEndc ? '5G EN-DC' : (nrPcell != null ? '5G NR' : (lteScells.isNotEmpty ? '4G+ CA' : '4G LTE')),
+      cellId: _clean(sig['cell_id']) ?? '--',
+      pci: _clean(sig['pci']) ?? nrPcell?.pci ?? '--',
+      earfcn: earfcn ?? '--',
+      rxBytesPerSec: int.tryParse(traffic['CurrentDownloadRate'] ?? '') ?? 0,
+      txBytesPerSec: int.tryParse(traffic['CurrentUploadRate'] ?? '') ?? 0,
+      ltePcell: ltePcell,
+      lteScells: lteScells,
+      nrPcell: nrPcell,
+      nrScells: nrCells,
     );
   }
 
   @override
   Future<bool> applyBands({required String lteHex, List<int> nrBands = const [], String mode = '00'}) async {
-    final curXml = await _request('GET', 'net/net-mode');
-    final cur = parseFlatXml(curXml);
+    final cur = parseFlatXml(await _request('GET', 'net/net-mode'));
     final hasNrBandTag = cur.containsKey('NRBand');
     if (nrBands.isNotEmpty && !hasNrBandTag) {
       throw HuaweiApiException('NRBand is absent on this firmware; 5G NR band lock is unsupported.', code: 'NRBAND_ABSENT');
     }
-    final nrXml = hasNrBandTag ? '<NRBand>${cur['NRBand']}</NRBand>' : '';
-    final payload = '<request><NetworkMode>$mode</NetworkMode><NetworkBand>3FFFFFFF</NetworkBand>'
-        '<LTEBand>$lteHex</LTEBand>$nrXml</request>';
-    await _request('POST', 'net/net-mode', body: payload);
+    final lteAuto = lteHex.trim().toUpperCase() == 'AUTO';
+    final lte = (lteAuto ? autoHex : lteHex).trim().replaceFirst(RegExp(r'^0x', caseSensitive: false), '').toUpperCase();
+    // Plain "auto" also has to clear an earlier 5G lock.
+    final nr = nrBands.isNotEmpty ? bandsToHex(nrBands) : (lteAuto ? nrAutoHex.toUpperCase() : cur['NRBand']);
+    final curNetBand = cur['NetworkBand'] ?? '';
+    await _request(
+      'POST',
+      'net/net-mode',
+      body: '<NetworkMode>$mode</NetworkMode><NetworkBand>${curNetBand.isEmpty ? netBand : curNetBand}</NetworkBand>'
+          '<LTEBand>$lte</LTEBand>${hasNrBandTag ? '<NRBand>$nr</NRBand>' : ''}',
+    );
+
+    // Some firmwares answer OK and keep the old value. For auto they may report only the bands they have.
+    final now = await getBandLock();
+    if (now == null || now.mode != mode || (!lteAuto && !listEquals(now.lteBands, hexToBandNumbers(lte)))) {
+      throw HuaweiApiException('The router did not keep the new bands (it reports $now).', code: 'READBACK_MISMATCH');
+    }
     return true;
   }
 
   @override
-  Future<bool> reattachWan() async {
-    await _request('POST', 'dialup/mobile-dataswitch', body: '<request><dataswitch>0</dataswitch></request>');
-    await Future<void>.delayed(const Duration(seconds: 1));
-    await _request('POST', 'dialup/mobile-dataswitch', body: '<request><dataswitch>1</dataswitch></request>');
-    return true;
+  Future<BandLock?> getBandLock() async {
+    final cur = parseFlatXml(await _request('GET', 'net/net-mode'));
+    if ((cur['LTEBand'] ?? '').isEmpty) return null;
+    return BandLock(
+      lteHex: cur['LTEBand']!,
+      nrBands: hexToBandNumbers(cur['NRBand'] ?? ''),
+      mode: cur['NetworkMode'] ?? '00',
+    );
   }
+
+  @override
+  Future<bool> isAttached() async =>
+      parseFlatXml(await _request('GET', 'monitoring/status'))['ConnectionStatus'] == '901';
+
+  @override
+  Future<bool> reattachWan() async {
+    await toggleMobileData(
+      set: (on) => _request('POST', 'dialup/mobile-dataswitch', body: '<dataswitch>${on ? 1 : 0}</dataswitch>'),
+      waitForDrop: () => pollUntil(
+        () async => !await isAttached(),
+        timeout: pollInterval * 10,
+        interval: pollInterval,
+      ),
+      retryDelay: pollInterval * 2,
+    );
+    return pollUntil(isAttached, timeout: pollInterval * 30, interval: pollInterval);
+  }
+
+  /// Endpoint names differ between firmwares; the first one that accepts wins.
+  @override
+  Future<void> lockCell({required String pci, required String earfcn, bool enable = true}) async {
+    final on = enable ? '1' : '0';
+    final p = enable ? pci : '0';
+    final e = enable ? earfcn : '0';
+    final bodies = [
+      '<FreqLock>$on</FreqLock><Earfcn>$e</Earfcn><Pci>$p</Pci>',
+      '<enable>$on</enable><pci>$p</pci><earfcn>$e</earfcn><cellRAT>7</cellRAT>',
+      '<pci>$p</pci><earfcn>$e</earfcn><enable>$on</enable>',
+    ];
+    await _firstAccepted({for (final (i, path) in _cellLockPaths.indexed) path: bodies[i]});
+  }
+
+  @override
+  Future<void> setAntennaMode(String mode) async {
+    final v = switch (mode) {
+      'internal' => 0,
+      'external' => 1,
+      'auto' => 3,
+      _ => throw ArgumentError('Unknown antenna mode: $mode'),
+    };
+    await _firstAccepted({
+      'device/antenna_set_type': '<antennasettype>$v</antennasettype>',
+      'device/antenna_type': '<antennatype>$v</antennatype>',
+    });
+  }
+
+  Future<void> _firstAccepted(Map<String, String> attempts) async {
+    final errors = <String>[];
+    for (final MapEntry(key: path, value: body) in attempts.entries) {
+      try {
+        await _request('POST', path, body: body);
+        return;
+      } on HuaweiApiException catch (e) {
+        errors.add(e.message);
+      }
+    }
+    throw HuaweiApiException('Not available on this firmware: ${errors.join(', ')}');
+  }
+
+  @override
+  Future<List<SmsMessage>> getSms() async {
+    // The B525 rejects these fields in any other order.
+    final body = await _request(
+      'POST',
+      'sms/sms-list',
+      body: '<PageIndex>1</PageIndex><ReadCount>50</ReadCount><BoxType>1</BoxType>'
+          '<SortType>0</SortType><Ascending>0</Ascending><UnreadPreferred>0</UnreadPreferred>',
+    );
+    String field(XmlElement m, String name) => m.getElement(name)?.innerText.trim() ?? '';
+    return [
+      for (final m in XmlDocument.parse(body).findAllElements('Message'))
+        SmsMessage(
+          id: field(m, 'Index'),
+          phone: field(m, 'Phone'),
+          date: field(m, 'Date'),
+          content: field(m, 'Content'),
+          unread: field(m, 'Smstat') == '0',
+        ),
+    ];
+  }
+
+  @override
+  Future<void> deleteSms(String id) => _request('POST', 'sms/delete-sms', body: '<Index>$id</Index>');
 
   @override
   Future<void> close() async {
     try {
-      await _transport('POST', _uri('user/logout'), _headers(withToken: true), '<request><Logout>1</Logout></request>');
+      await _post('user/logout', '<Logout>1</Logout>');
     } catch (_) {}
     _ownedClient?.close(force: true);
   }

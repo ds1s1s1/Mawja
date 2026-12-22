@@ -1,50 +1,34 @@
-/// Safe-Lock dead-man's switch: auto-reverts dead band locks when the router fails to re-attach.
+/// Safe-Lock: puts the previous bands back when the modem gets no data connection after a lock.
 library;
 
 import '../routers/router_models.dart';
 
-class SafeLockResult {
-  const SafeLockResult({
-    required this.ok,
-    required this.reverted,
-    required this.message,
-  });
-
-  final bool ok;
-  final bool reverted;
-  final String message;
-}
+enum SafeLockOutcome { attached, reverted, revertFailed }
 
 class SafeLockService {
-  Future<SafeLockResult> verifyOrRevertBandLock({
-    required RouterController controller,
-    required Future<bool> Function() waitForAttach,
-    required String prevLteHex,
-    List<int> prevNrBands = const [],
-    String prevMode = '00',
-  }) async {
-    final attached = await waitForAttach();
-    if (attached) {
-      return const SafeLockResult(
-        ok: true,
-        reverted: false,
-        message: 'Safe-Lock verified connection after band change.',
-      );
-    }
+  const SafeLockService({
+    this.settle = const Duration(seconds: 3),
+    this.timeout = const Duration(seconds: 25),
+    this.interval = const Duration(seconds: 2),
+  });
 
-    try {
-      await controller.applyBands(lteHex: prevLteHex, nrBands: prevNrBands, mode: prevMode);
-      return const SafeLockResult(
-        ok: false,
-        reverted: true,
-        message: 'Router failed to attach; Safe-Lock reverted to previous bands.',
-      );
-    } catch (e) {
-      return SafeLockResult(
-        ok: false,
-        reverted: false,
-        message: 'Safe-Lock revert failed: $e',
-      );
+  /// Right after a band change the router can still report the old connection.
+  final Duration settle;
+  final Duration timeout;
+  final Duration interval;
+
+  Future<SafeLockOutcome> verifyOrRevert(RouterController controller, BandLock previous) async {
+    await Future<void>.delayed(settle);
+    if (await pollUntil(controller.isAttached, timeout: timeout, interval: interval)) return SafeLockOutcome.attached;
+
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        await controller.applyBands(lteHex: previous.lteHex, nrBands: previous.nrBands, mode: previous.mode);
+        return SafeLockOutcome.reverted;
+      } catch (_) {
+        await Future<void>.delayed(interval);
+      }
     }
+    return SafeLockOutcome.revertFailed;
   }
 }

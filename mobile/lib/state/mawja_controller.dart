@@ -1,9 +1,12 @@
-/// Riverpod application controller for Mawja Mobile (PC v6.2.0 parity, zero pre-selected personal defaults).
+/// Application state and everything that talks to the router. Nothing personal is pre-selected on a fresh install.
 library;
 
 import 'dart:async';
+import 'dart:math';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -19,13 +22,36 @@ import '../routers/zte_controller.dart';
 import '../services/network_lab_service.dart';
 import '../services/profile_store.dart';
 import '../services/safe_lock_service.dart';
+import '../services/signal_history.dart';
 
 class CustomBandPreset {
-  const CustomBandPreset({required this.name, required this.bands4g, required this.bands5g});
+  const CustomBandPreset({required this.name, required this.bands4g, required this.bands5g, this.mode = '00'});
+
+  factory CustomBandPreset.fromJson(Map<String, dynamic> j) => CustomBandPreset(
+        name: j['name'] as String,
+        bands4g: (j['bands_4g'] as List).cast<int>(),
+        bands5g: (j['bands_5g'] as List).cast<int>(),
+        mode: j['mode'] as String,
+      );
+
   final String name;
   final List<int> bands4g;
   final List<int> bands5g;
+  final String mode;
+
+  String get label => [...bands4g.map((b) => 'B$b'), ...bands5g.map((n) => 'n$n')].join(' + ');
+
+  Map<String, dynamic> toJson() => {'name': name, 'bands_4g': bands4g, 'bands_5g': bands5g, 'mode': mode};
 }
+
+/// One message for the user. A new object each time, so the same text can show twice.
+class AppNotice {
+  AppNotice(this.text);
+  final String text;
+}
+
+/// Default for nullable copyWith arguments, so that passing null clears the field.
+const Object _keep = Object();
 
 class MawjaAppState {
   const MawjaAppState({
@@ -73,7 +99,11 @@ class MawjaAppState {
     this.fullconeSupported = false,
     this.fullconeEnabled = false,
     this.assistantText = '',
-    this.telemetryEnabled = false,
+    this.refreshSeconds = 5,
+    this.refreshFailing = false,
+    this.history = const [],
+    this.sms,
+    this.notice,
     this.deviceInfo = const {},
     this.logs = const [],
   });
@@ -122,7 +152,17 @@ class MawjaAppState {
   final bool fullconeSupported;
   final bool fullconeEnabled;
   final String assistantText;
-  final bool telemetryEnabled;
+
+  /// Seconds between automatic reads, 0 = off.
+  final int refreshSeconds;
+
+  /// The last reads got no answer; shown values are old.
+  final bool refreshFailing;
+  final List<SignalSample> history;
+
+  /// Null until the inbox was read.
+  final List<SmsMessage>? sms;
+  final AppNotice? notice;
   final Map<String, String> deviceInfo;
   final List<String> logs;
 
@@ -133,7 +173,7 @@ class MawjaAppState {
     RouterModelSpec? selectedModel,
     bool clearSelectedModel = false,
     List<RouterProfile>? profiles,
-    String? activeProfileName,
+    Object? activeProfileName = _keep,
     bool? connected,
     bool? connecting,
     String? connectionError,
@@ -154,9 +194,9 @@ class MawjaAppState {
     List<CustomBandPreset>? customPresets,
     List<NativeBandEntry>? nativeScanBands,
     bool? alignmentActive,
-    double? baselineRsrp,
-    double? peakRsrp,
-    double? peakSinr,
+    Object? baselineRsrp = _keep,
+    Object? peakRsrp = _keep,
+    Object? peakSinr = _keep,
     double? dlMbps,
     double? ulMbps,
     double? speedProgress,
@@ -169,13 +209,17 @@ class MawjaAppState {
     StunNatResult? stunNat,
     List<DnsBenchRow>? dnsRows,
     Ipv4Ipv6Result? ipv4VsIpv6,
-    Map<String, dynamic>? wifiHealth,
+    Object? wifiHealth = _keep,
     bool? iqosSupported,
     bool? iqosEnabled,
     bool? fullconeSupported,
     bool? fullconeEnabled,
     String? assistantText,
-    bool? telemetryEnabled,
+    int? refreshSeconds,
+    bool? refreshFailing,
+    List<SignalSample>? history,
+    Object? sms = _keep,
+    AppNotice? notice,
     Map<String, String>? deviceInfo,
     List<String>? logs,
   }) {
@@ -185,7 +229,7 @@ class MawjaAppState {
       tabIndex: tabIndex ?? this.tabIndex,
       selectedModel: clearSelectedModel ? null : (selectedModel ?? this.selectedModel),
       profiles: profiles ?? this.profiles,
-      activeProfileName: activeProfileName ?? this.activeProfileName,
+      activeProfileName: identical(activeProfileName, _keep) ? this.activeProfileName : activeProfileName as String?,
       connected: connected ?? this.connected,
       connecting: connecting ?? this.connecting,
       connectionError: clearError ? null : (connectionError ?? this.connectionError),
@@ -204,9 +248,9 @@ class MawjaAppState {
       customPresets: customPresets ?? this.customPresets,
       nativeScanBands: nativeScanBands ?? this.nativeScanBands,
       alignmentActive: alignmentActive ?? this.alignmentActive,
-      baselineRsrp: baselineRsrp ?? this.baselineRsrp,
-      peakRsrp: peakRsrp ?? this.peakRsrp,
-      peakSinr: peakSinr ?? this.peakSinr,
+      baselineRsrp: identical(baselineRsrp, _keep) ? this.baselineRsrp : baselineRsrp as double?,
+      peakRsrp: identical(peakRsrp, _keep) ? this.peakRsrp : peakRsrp as double?,
+      peakSinr: identical(peakSinr, _keep) ? this.peakSinr : peakSinr as double?,
       dlMbps: dlMbps ?? this.dlMbps,
       ulMbps: ulMbps ?? this.ulMbps,
       speedProgress: speedProgress ?? this.speedProgress,
@@ -218,67 +262,203 @@ class MawjaAppState {
       stunNat: stunNat ?? this.stunNat,
       dnsRows: dnsRows ?? this.dnsRows,
       ipv4VsIpv6: ipv4VsIpv6 ?? this.ipv4VsIpv6,
-      wifiHealth: wifiHealth ?? this.wifiHealth,
+      wifiHealth: identical(wifiHealth, _keep) ? this.wifiHealth : wifiHealth as Map<String, dynamic>?,
       iqosSupported: iqosSupported ?? this.iqosSupported,
       iqosEnabled: iqosEnabled ?? this.iqosEnabled,
       fullconeSupported: fullconeSupported ?? this.fullconeSupported,
       fullconeEnabled: fullconeEnabled ?? this.fullconeEnabled,
       assistantText: assistantText ?? this.assistantText,
-      telemetryEnabled: telemetryEnabled ?? this.telemetryEnabled,
+      refreshSeconds: refreshSeconds ?? this.refreshSeconds,
+      refreshFailing: refreshFailing ?? this.refreshFailing,
+      history: history ?? this.history,
+      sms: identical(sms, _keep) ? this.sms : sms as List<SmsMessage>?,
+      notice: notice ?? this.notice,
       deviceInfo: deviceInfo ?? this.deviceInfo,
       logs: logs ?? this.logs,
     );
   }
 }
 
+typedef RouterFactory = RouterController Function(RouterModelSpec model, String ip, String password);
+
+/// Overridden in tests with fake routers.
+final routerFactoryProvider = Provider<RouterFactory>(
+  (_) => (model, ip, password) => switch (model.engine) {
+        RouterEngineType.tplink => TpLinkController(ip: ip, password: password),
+        RouterEngineType.huawei => HuaweiController(
+            ip: ip,
+            password: password,
+            autoHex: model.autoHex,
+            nrAutoHex: model.nrAuto,
+            netBand: model.netBand,
+          ),
+        RouterEngineType.zte => ZteController(ip: ip, password: password),
+      },
+);
+final networkLabProvider = Provider((_) => NetworkLabService());
+final safeLockProvider = Provider((_) => const SafeLockService());
+
 final mawjaControllerProvider = NotifierProvider<MawjaController, MawjaAppState>(MawjaController.new);
 
 class MawjaController extends Notifier<MawjaAppState> {
+  static const Duration guardPeriod = Duration(seconds: 15);
+  static const Duration keepalivePeriod = Duration(seconds: 2);
+  static const Duration _nrReattachCooldown = Duration(minutes: 2);
+  static const Duration _historySavePeriod = Duration(minutes: 1);
+
   final LanNetworkBinder _binder = LanNetworkBinder();
-  final NetworkLabService _lab = NetworkLabService();
-  final SafeLockService _safeLock = SafeLockService();
   final ProfileStore _store = ProfileStore();
 
   RouterController? _router;
-  Timer? _alignTimer;
+  Timer? _refreshTimer;
+  Timer? _guardTimer;
+  Timer? _keepaliveTimer;
+  bool _foreground = true;
+  bool _refreshing = false;
+  bool _guarding = false;
+  bool _settingsLoaded = false;
+  int _refreshErrors = 0;
+  DateTime? _historySavedAt;
+
+  // Band guard: what this app locked, and what the router reported right after.
+  BandLock? _appliedLock;
+  BandLock? _lockReference;
+  int _driftFixes = 0;
+
+  // 5G guard: only acts when 5G was there before.
+  bool _nrSeen = false;
+  int _nrMisses = 0;
+  DateTime? _nrReattachedAt;
+
+  NetworkLabService get _lab => ref.read(networkLabProvider);
 
   @override
   MawjaAppState build() {
+    final lifecycle = AppLifecycleListener(onHide: () => setForeground(false), onShow: () => setForeground(true));
     ref.onDispose(() {
-      _alignTimer?.cancel();
+      lifecycle.dispose();
+      _stopTimers();
       _router?.close();
       _binder.unbind();
     });
-    Future.microtask(_loadSavedProfiles);
+    Future.microtask(_loadSaved);
     return const MawjaAppState();
   }
 
-  Future<void> _loadSavedProfiles() async {
-    final loaded = await _store.loadProfiles();
-    if (loaded.isNotEmpty) {
-      state = state.copyWith(profiles: loaded);
+  Future<void> _loadSaved() async {
+    final j = await _store.loadSettings();
+    final profiles = await _store.loadProfiles();
+    final history = await _store.loadHistory();
+    T? get<T>(String key) => j[key] is T ? j[key] as T : null;
+    var presets = const <CustomBandPreset>[];
+    try {
+      presets = [for (final p in get<List>('custom_presets') ?? const []) CustomBandPreset.fromJson(p as Map<String, dynamic>)];
+    } catch (_) {
+      _log('Saved custom presets could not be read.');
+    }
+    final seconds = get<int>('refresh_seconds');
+    state = state.copyWith(
+      lang: AppLanguage.values.asNameMap()[get<String>('lang')],
+      outdoorContrast: get<bool>('outdoor_contrast'),
+      networkMode: get<String>('network_mode'),
+      autoReattach: get<bool>('auto_reattach'),
+      safeLock: get<bool>('safe_lock'),
+      bandGuard: get<bool>('band_guard'),
+      guard5g: get<bool>('guard_5g'),
+      caKeepalive: get<bool>('ca_keepalive'),
+      refreshSeconds: refreshIntervals.contains(seconds) ? seconds : null,
+      customPresets: presets,
+      profiles: profiles,
+      history: history,
+    );
+    _settingsLoaded = true;
+  }
+
+  /// Applies a changed setting and stores all of them.
+  Future<void> _applySettings(MawjaAppState next) async {
+    state = next;
+    if (!_settingsLoaded) return; // saving now would write defaults over what is stored
+    try {
+      await _store.saveSettings({
+        'lang': next.lang.name,
+        'outdoor_contrast': next.outdoorContrast,
+        'network_mode': next.networkMode,
+        'auto_reattach': next.autoReattach,
+        'safe_lock': next.safeLock,
+        'band_guard': next.bandGuard,
+        'guard_5g': next.guard5g,
+        'ca_keepalive': next.caKeepalive,
+        'refresh_seconds': next.refreshSeconds,
+        'custom_presets': next.customPresets,
+      });
+    } catch (e) {
+      _log('Settings could not be saved: $e');
     }
   }
 
   void _log(String msg) {
-    final now = DateTime.now();
-    final ts =
-        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
+    final ts = DateTime.now().toIso8601String().substring(11, 19);
     final next = [...state.logs, '[$ts] $msg'];
     state = state.copyWith(logs: next.length > 500 ? next.sublist(next.length - 500) : next);
   }
 
-  void setLanguage(AppLanguage lang) => state = state.copyWith(lang: lang);
-  void setOutdoorContrast(bool v) => state = state.copyWith(outdoorContrast: v);
+  void _notify(String key, [Map<String, String> args = const {}]) {
+    _log(MawjaStrings.format(AppLanguage.en, key, args));
+    state = state.copyWith(notice: AppNotice(MawjaStrings.format(state.lang, key, args)));
+  }
+
+  // Router sessions break when two requests run at once, so every router call goes through this queue.
+  Future<void> _queue = Future.value();
+  Future<T> _serial<T>(Future<T> Function() call) {
+    final run = _queue.then((_) => call());
+    _queue = run.then<void>((_) {}, onError: (_) {});
+    return run;
+  }
+
+  /// Runs one user job at a time, reports its error, and always clears `busy`.
+  Future<void> _job(Future<void> Function() body) async {
+    if (state.busy) return;
+    state = state.copyWith(busy: true);
+    try {
+      await body();
+    } catch (e) {
+      _notify('op_failed', {'e': '$e'});
+    } finally {
+      state = state.copyWith(busy: false);
+    }
+  }
+
+  Future<void> _routerJob(Future<void> Function(RouterController r) body) async {
+    final r = _router;
+    if (!state.connected || r == null) return;
+    await _job(() => body(r));
+  }
+
+  void setLanguage(AppLanguage lang) => _applySettings(state.copyWith(lang: lang));
+  void setOutdoorContrast(bool v) => _applySettings(state.copyWith(outdoorContrast: v));
   void setTab(int idx) => state = state.copyWith(tabIndex: idx);
   void setModel(RouterModelSpec m) => state = state.copyWith(selectedModel: m);
-  void setNetworkMode(String mode) => state = state.copyWith(networkMode: mode);
-  void setAutoReattach(bool v) => state = state.copyWith(autoReattach: v);
-  void setSafeLock(bool v) => state = state.copyWith(safeLock: v);
-  void setBandGuard(bool v) => state = state.copyWith(bandGuard: v);
-  void setGuard5g(bool v) => state = state.copyWith(guard5g: v);
-  void setCaKeepalive(bool v) => state = state.copyWith(caKeepalive: v);
-  void setTelemetryEnabled(bool v) => state = state.copyWith(telemetryEnabled: v);
+  void setNetworkMode(String mode) => _applySettings(state.copyWith(networkMode: mode));
+  void setAutoReattach(bool v) => _applySettings(state.copyWith(autoReattach: v));
+  void setSafeLock(bool v) => _applySettings(state.copyWith(safeLock: v));
+
+  void setBandGuard(bool v) {
+    _driftFixes = 0;
+    _applySettings(state.copyWith(bandGuard: v));
+  }
+
+  void setGuard5g(bool v) => _applySettings(state.copyWith(guard5g: v));
+
+  void setCaKeepalive(bool v) {
+    _applySettings(state.copyWith(caKeepalive: v));
+    _startTimers();
+  }
+
+  void setRefreshSeconds(int seconds) {
+    _applySettings(state.copyWith(refreshSeconds: seconds));
+    _scheduleRefresh();
+  }
+
   void clearLogs() => state = state.copyWith(logs: const []);
   void clearConnectionError() => state = state.copyWith(clearError: true);
 
@@ -298,6 +478,11 @@ class MawjaController extends Notifier<MawjaAppState> {
 
   void clearBandSelection() => state = state.copyWith(selected4g: const [], selected5g: const []);
 
+  void selectProfile(RouterProfile p) => state = state.copyWith(
+        activeProfileName: p.name,
+        selectedModel: supportedRouterModels.where((m) => m.name == p.model).firstOrNull,
+      );
+
   Future<void> saveProfile(String name, String ip, String password) async {
     final model = state.selectedModel;
     final clean = name.trim();
@@ -306,31 +491,53 @@ class MawjaController extends Notifier<MawjaAppState> {
       ...state.profiles.where((p) => p.name != clean),
       RouterProfile(name: clean, model: model.name, ip: ip.trim(), password: password),
     ];
-    await _store.saveProfiles(next);
+    try {
+      await _store.saveProfiles(next);
+    } catch (e) {
+      return _notify('op_failed', {'e': '$e'});
+    }
     state = state.copyWith(profiles: next, activeProfileName: clean);
     _log('Profile saved: $clean');
   }
 
   Future<void> deleteProfile(String name) async {
     final next = state.profiles.where((p) => p.name != name).toList();
-    await _store.saveProfiles(next);
-    state = state.copyWith(profiles: next, activeProfileName: next.isNotEmpty ? next.first.name : null);
+    try {
+      await _store.saveProfiles(next);
+    } catch (e) {
+      return _notify('op_failed', {'e': '$e'});
+    }
+    state = state.copyWith(
+      profiles: next,
+      activeProfileName: state.activeProfileName == name ? null : state.activeProfileName,
+    );
   }
 
-  void saveCustomPreset(String name) {
+  Future<void> saveCustomPreset(String name) async {
     final clean = name.trim();
     if (clean.isEmpty || (state.selected4g.isEmpty && state.selected5g.isEmpty)) return;
-    final next = [
+    await _applySettings(state.copyWith(customPresets: [
       ...state.customPresets.where((p) => p.name != clean),
-      CustomBandPreset(name: clean, bands4g: [...state.selected4g]..sort(), bands5g: [...state.selected5g]..sort()),
-    ];
-    state = state.copyWith(customPresets: next);
+      CustomBandPreset(
+        name: clean,
+        bands4g: [...state.selected4g]..sort(),
+        bands5g: [...state.selected5g]..sort(),
+        mode: state.networkMode,
+      ),
+    ]));
     _log('Saved custom preset: $clean');
   }
 
+  Future<void> deleteCustomPreset(String name) =>
+      _applySettings(state.copyWith(customPresets: state.customPresets.where((p) => p.name != name).toList()));
+
   Future<String?> detectGateway() async {
     final gw = await _store.detectWifiGateway();
-    if (gw != null) _log('Detected Wi-Fi gateway: $gw');
+    if (gw == null) {
+      _notify('gateway_not_found');
+    } else {
+      _log('Detected Wi-Fi gateway: $gw');
+    }
     return gw;
   }
 
@@ -349,10 +556,10 @@ class MawjaController extends Notifier<MawjaAppState> {
 
   static String classifyConnectionErrorKey(Object error) {
     final msg = error.toString().toLowerCase();
-    if (msg.contains('71235') || msg.contains('108007') || msg.contains('locked out')) {
+    if (msg.contains('71235') || msg.contains('108007') || msg.contains('115002') || msg.contains('locked out')) {
       return 'err_locked_out';
     }
-    if (msg.contains('71233') || msg.contains('108006') || msg.contains('wrong') || msg.contains('password')) {
+    if (msg.contains('71233') || RegExp('10800[126]').hasMatch(msg) || msg.contains('wrong') || msg.contains('password')) {
       return 'err_wrong_creds';
     }
     if (error is TimeoutException || msg.contains('timed out') || msg.contains('timeout')) {
@@ -373,181 +580,365 @@ class MawjaController extends Notifier<MawjaAppState> {
     final cleanIp = ip.trim().isNotEmpty ? ip.trim() : model.defaultIp;
     state = state.copyWith(connecting: true, clearError: true);
     _log('Connecting to ${model.name} ($cleanIp)...');
+    RouterController? ctrl;
     try {
       await _binder.bindToWifi();
       await _router?.close();
-      final RouterController ctrl = switch (model.engine) {
-        RouterEngineType.tplink => TpLinkController(ip: cleanIp, password: password),
-        RouterEngineType.huawei => HuaweiController(ip: cleanIp, password: password),
-        RouterEngineType.zte => ZteController(ip: cleanIp, password: password),
-      };
-      await ctrl.connect();
-      _router = ctrl;
-      final sig = await ctrl.getSignal();
+      final r = ctrl = ref.read(routerFactoryProvider)(model, cleanIp, password);
+      await r.connect();
+      final sig = await r.getSignal();
       Map<String, String> devInfo = {};
       var iqosSup = false;
       var iqosOn = false;
       var fcSup = false;
       var fcOn = false;
 
-      if (ctrl is TpLinkController) {
+      if (r is TpLinkController) {
         try {
-          devInfo = await ctrl.getDeviceInfo();
+          devInfo = await r.getDeviceInfo();
         } catch (_) {}
         try {
-          final iq = await ctrl.getIqosStatus();
+          final iq = await r.getIqosStatus();
           iqosSup = iq.supported;
           iqosOn = iq.enabled;
         } catch (_) {}
         try {
-          final fc = await ctrl.getFullconeNat();
+          final fc = await r.getFullconeNat();
           fcSup = fc.supported;
           fcOn = fc.enabled;
         } catch (_) {}
       }
+      _router = r;
+      _forgetLock();
+      _refreshErrors = 0;
       state = state.copyWith(
         connected: true,
         connecting: false,
         clearError: true,
-        signal: sig,
+        refreshFailing: false,
         deviceInfo: devInfo,
         iqosSupported: iqosSup,
         iqosEnabled: iqosOn,
         fullconeSupported: fcSup,
         fullconeEnabled: fcOn,
+        sms: null,
       );
-      _pushSinrSample(sig);
+      _onSignal(sig);
+      _startTimers();
       _log('Connected (${sig.techBadge}: ${sig.bandDisplay}).');
     } catch (e) {
-      final errKey = classifyConnectionErrorKey(e);
-      final localized = MawjaStrings.of(state.lang, errKey);
+      await ctrl?.close();
+      _router = null;
       _log('Connection error: $e');
       state = state.copyWith(
         connected: false,
         connecting: false,
-        connectionError: localized,
+        connectionError: MawjaStrings.of(state.lang, classifyConnectionErrorKey(e)),
         connectionErrorDetail: e.toString(),
       );
     }
   }
 
-  void _pushSinrSample(UnifiedSignal sig) {
-    final v = parseDbNum(sig.sinr5g) ?? parseDbNum(sig.sinr4g);
-    if (v == null) return;
-    final next = [...state.sinrHistory, v];
-    state = state.copyWith(sinrHistory: next.length > 60 ? next.sublist(next.length - 60) : next);
+  void _forgetLock() {
+    _appliedLock = null;
+    _lockReference = null;
+    _driftFixes = 0;
+    _nrSeen = false;
+    _nrMisses = 0;
+    _nrReattachedAt = null;
   }
 
   Future<void> disconnect() async {
-    await toggleAlignment(false);
-    await _router?.close();
+    _stopTimers();
+    final r = _router;
     _router = null;
-    await _binder.unbind();
+    _forgetLock();
     state = state.copyWith(
       connected: false,
       clearSignal: true,
+      refreshFailing: false,
       sinrHistory: const [],
       deviceInfo: const {},
       nativeScanBands: const [],
       wifiHealth: null,
+      sms: null,
       iqosSupported: false,
       iqosEnabled: false,
       fullconeSupported: false,
       fullconeEnabled: false,
     );
-    _log('Disconnected cleanly.');
+    await toggleAlignment(false);
+    await _saveHistory();
+    await r?.close();
+    await _binder.unbind();
+    _log('Disconnected.');
   }
 
-  Future<void> refreshSignal() async {
-    if (!state.connected || _router == null) return;
+  // ------------------------------------------------------------------ live signal
+
+  void _onSignal(UnifiedSignal sig) {
+    final sinr = parseDbNum(sig.sinr5g) ?? parseDbNum(sig.sinr4g);
+    final live = [...state.sinrHistory, ?sinr];
+    state = state.copyWith(
+      signal: sig,
+      refreshFailing: false,
+      sinrHistory: live.length > 60 ? live.sublist(live.length - 60) : live,
+      history: addSample(state.history, SignalSample.fromSignal(sig, DateTime.now())),
+    );
+    if (parseDbNum(sig.rsrp5g) != null) {
+      _nrSeen = true;
+      _nrMisses = 0;
+    }
+    if (state.alignmentActive) _updateAlignmentPeaks(sig);
+    final saved = _historySavedAt;
+    if (saved == null || DateTime.now().difference(saved) >= _historySavePeriod) unawaited(_saveHistory());
+  }
+
+  Future<void> _saveHistory() async {
+    _historySavedAt = DateTime.now();
     try {
-      final sig = await _router!.getSignal();
-      state = state.copyWith(signal: sig);
-      _pushSinrSample(sig);
+      await _store.saveHistory(state.history);
     } catch (e) {
-      _log('Refresh error: $e');
+      _log('Signal history could not be saved: $e');
     }
   }
 
-  Future<void> reattachWan() async {
-    if (!state.connected || _router == null || state.busy) return;
-    state = state.copyWith(busy: true);
+  Future<void> clearHistory() async {
+    state = state.copyWith(history: const []);
+    await _saveHistory();
+  }
+
+  Future<void> copyHistoryCsv() async {
+    await Clipboard.setData(ClipboardData(text: historyToCsv(state.history)));
+    _notify('copied');
+  }
+
+  /// Reads the signal once. A call while another read is running does nothing.
+  Future<void> refreshSignal() async {
+    final r = _router;
+    if (!state.connected || r == null || _refreshing) return;
+    _refreshing = true;
     try {
-      await _router!.reattachWan();
-      _log('WAN reattached cleanly.');
+      final sig = await _serial(r.getSignal);
+      if (!identical(r, _router)) return; // disconnected meanwhile
+      _refreshErrors = 0;
+      _onSignal(sig);
+    } catch (e) {
+      if (!identical(r, _router)) return;
+      _refreshErrors++;
+      if (_refreshErrors == 1) _log('Refresh error: $e');
+      if (_refreshErrors == 2) state = state.copyWith(refreshFailing: true);
+    } finally {
+      _refreshing = false;
+    }
+  }
+
+  /// Doubles the wait after each failed read, up to a minute.
+  @visibleForTesting
+  static Duration refreshDelay(int seconds, int errors) =>
+      Duration(seconds: errors == 0 ? seconds : min(60, seconds << min(errors, 5)));
+
+  void _scheduleRefresh() {
+    _refreshTimer?.cancel();
+    final seconds = state.alignmentActive ? 2 : state.refreshSeconds;
+    if (!_foreground || !state.connected || seconds == 0) return;
+    _refreshTimer = Timer(refreshDelay(seconds, _refreshErrors), () async {
+      if (!state.busy) await refreshSignal();
+      _scheduleRefresh();
+    });
+  }
+
+  void _startTimers() {
+    _stopTimers();
+    if (!_foreground || !state.connected) return;
+    _scheduleRefresh();
+    _guardTimer = Timer.periodic(guardPeriod, (_) => runGuards());
+    if (state.caKeepalive) _keepaliveTimer = Timer.periodic(keepalivePeriod, (_) => _lab.keepAlive());
+  }
+
+  void _stopTimers() {
+    _refreshTimer?.cancel();
+    _guardTimer?.cancel();
+    _keepaliveTimer?.cancel();
+  }
+
+  /// Everything periodic stops while the app is in the background.
+  @visibleForTesting
+  void setForeground(bool value) {
+    if (_foreground == value) return;
+    _foreground = value;
+    if (value) {
+      _refreshErrors = 0;
+      unawaited(refreshSignal());
+      _startTimers();
+    } else {
+      _stopTimers();
+      unawaited(_saveHistory());
+    }
+  }
+
+  // ------------------------------------------------------------------ guards
+
+  @visibleForTesting
+  Future<void> runGuards() async {
+    final r = _router;
+    if (r == null || !state.connected || state.busy || state.alignmentActive || _guarding) return;
+    if (!state.bandGuard && !state.guard5g) return;
+    _guarding = true;
+    try {
+      await refreshSignal();
+      if (state.refreshFailing) return;
+      if (state.bandGuard) await _checkBandGuard(r);
+      if (state.guard5g && identical(r, _router)) await _check5gGuard(r);
+    } catch (e) {
+      _log('Guard check failed: $e');
+    } finally {
+      _guarding = false;
+    }
+  }
+
+  Future<void> _checkBandGuard(RouterController r) async {
+    final want = _appliedLock;
+    if (want == null) return;
+    final now = await _serial(r.getBandLock);
+    final reference = _lockReference;
+    final drifted = now != null && reference != null ? now != reference : _servingOutside(want);
+    if (!drifted) {
+      _driftFixes = 0;
+      return;
+    }
+    // A router that keeps refusing the lock would otherwise lose its connection every 15 seconds.
+    if (_driftFixes >= 3) {
+      if (_driftFixes++ == 3) _notify('guard_gave_up', {'bands': '$want'});
+      return;
+    }
+    if (state.busy || !identical(want, _appliedLock)) return;
+    _driftFixes++;
+    await _job(() => _serial(() async {
+          await r.applyBands(lteHex: want.lteHex, nrBands: want.nrBands, mode: want.mode);
+          if (state.autoReattach) await _tryReattach(r);
+          _notify('guard_relocked', {'bands': '$want'});
+        }));
+  }
+
+  /// For routers that do not report their lock: is the main 4G band one we did not lock?
+  bool _servingOutside(BandLock want) {
+    final band = int.tryParse((state.signal?.ltePcell?.bandLabel ?? '').replaceFirst('B', ''));
+    return band != null && want.lteBands.isNotEmpty && !want.lteBands.contains(band);
+  }
+
+  Future<void> _check5gGuard(RouterController r) async {
+    if (!_nrSeen || parseDbNum(state.signal?.rsrp5g) != null || ++_nrMisses < 2) return;
+    final last = _nrReattachedAt;
+    if (state.busy || (last != null && DateTime.now().difference(last) < _nrReattachCooldown)) return;
+    _nrReattachedAt = DateTime.now();
+    _nrMisses = 0;
+    _notify('guard_5g_reattach');
+    await _job(() => _serial(r.reattachWan));
+  }
+
+  // ------------------------------------------------------------------ router actions
+
+  Future<void> reattachWan() => _routerJob((r) async {
+        final back = await _serial(r.reattachWan);
+        _notify(back ? 'reattach_ok' : 'reattach_slow');
+      });
+
+  Future<void> lockSelectedBands() => _applyLock(BandLock(
+        lteHex: bandsToHex(state.selected4g),
+        nrBands: [...state.selected5g]..sort(),
+        mode: state.networkMode,
+      ));
+
+  Future<void> _applyLock(BandLock target) => _routerJob((r) => _serial(() async {
+        BandLock? before;
+        try {
+          before = await r.getBandLock();
+        } catch (e) {
+          _log('Could not read the current lock: $e');
+        }
+        // Routers that hide their lock: go back to what this app set last, or to auto.
+        final previous = before ?? _appliedLock ?? const BandLock();
+        final previousApplied = _appliedLock;
+
+        // A failed apply can leave half of the change on the router, so Safe-Lock checks that too.
+        Object? error;
+        try {
+          await r.applyBands(lteHex: target.lteHex, nrBands: target.nrBands, mode: target.mode);
+          if (state.autoReattach) await _tryReattach(r);
+        } catch (e) {
+          error = e;
+        }
+        _nrSeen = false;
+
+        var kept = true;
+        if (state.safeLock) {
+          final outcome = await ref.read(safeLockProvider).verifyOrRevert(r, previous);
+          kept = outcome == SafeLockOutcome.attached;
+          if (outcome == SafeLockOutcome.reverted) {
+            if (state.autoReattach) await _tryReattach(r);
+            _notify('safelock_reverted', {'bands': '$previous'});
+          } else if (outcome == SafeLockOutcome.revertFailed) {
+            _notify('safelock_failed');
+          }
+        }
+        if (error != null) throw error;
+        if (kept) _notify('lock_done', {'bands': '$target'});
+
+        _driftFixes = 0;
+        _appliedLock = !kept ? previousApplied : (target == const BandLock() ? null : target);
+        try {
+          _lockReference = await r.getBandLock();
+        } catch (_) {
+          _lockReference = null;
+        }
+      }));
+
+  Future<void> _tryReattach(RouterController r) async {
+    try {
+      await r.reattachWan();
     } catch (e) {
       _log('Reattach error: $e');
-    } finally {
-      state = state.copyWith(busy: false);
-    }
-  }
-
-  Future<void> lockSelectedBands() async {
-    if (!state.connected || _router == null || state.busy) return;
-    final lteHex = bandsToHex(state.selected4g);
-    state = state.copyWith(busy: true);
-    try {
-      await _router!.applyBands(lteHex: lteHex, nrBands: state.selected5g, mode: state.networkMode);
-      if (state.autoReattach) {
-        try {
-          await _router!.reattachWan();
-        } catch (_) {}
-      }
-      if (state.safeLock) {
-        final res = await _safeLock.verifyOrRevertBandLock(
-          controller: _router!,
-          waitForAttach: () async {
-            await Future<void>.delayed(const Duration(seconds: 3));
-            final sig = await _router!.getSignal();
-            return sig.rsrp4g != '--' || sig.rsrp5g != '--';
-          },
-          prevLteHex: state.selectedModel?.autoHex ?? 'AUTO',
-        );
-        _log(res.message);
-      } else {
-        _log('Band lock sent ($lteHex).');
-      }
-    } catch (e) {
-      _log('Band lock error: $e');
-    } finally {
-      state = state.copyWith(busy: false);
     }
   }
 
   Future<void> applyPreset(BandPreset preset) async {
-    state = state.copyWith(
-      selected4g: hexToBandNumbers(preset.lteHex),
-      selected5g: preset.nrBands,
-    );
+    if (state.busy) return;
+    state = state.copyWith(selected4g: hexToBandNumbers(preset.lteHex), selected5g: preset.nrBands);
     await lockSelectedBands();
   }
 
-  Future<void> runNativeScan(String target) async {
-    if (!state.connected || _router is! TpLinkController || state.busy) return;
-    state = state.copyWith(busy: true);
-    try {
-      final bands = await (_router as TpLinkController).scanNativeBands(target: target);
-      state = state.copyWith(nativeScanBands: bands);
-      _log('Native ${target.toUpperCase()} scan found ${bands.length} bands.');
-    } catch (e) {
-      _log('Native scan error: $e');
-    } finally {
-      state = state.copyWith(busy: false);
-    }
+  Future<void> applyCustomPreset(CustomBandPreset p) async {
+    if (state.busy) return;
+    state = state.copyWith(selected4g: p.bands4g, selected5g: p.bands5g);
+    setNetworkMode(p.mode);
+    await lockSelectedBands();
   }
 
+  Future<void> runNativeScan(String target) => _routerJob((r) async {
+        final bands = await _serial(() => (r as TpLinkController).scanNativeBands(target: target));
+        state = state.copyWith(nativeScanBands: bands);
+        _log('Native ${target.toUpperCase()} scan found ${bands.length} bands.');
+      });
+
   Future<void> lockCell(String pci, String earfcn, bool enable) async {
-    if (!state.connected || _router is! ZteController || state.busy) return;
-    state = state.copyWith(busy: true);
-    try {
-      await (_router as ZteController).lockSectorPci(pci: pci, earfcn: earfcn, enable: enable);
-      _log(enable ? 'Cell lock sent (PCI $pci, EARFCN $earfcn).' : 'Cell lock cleared.');
-    } catch (e) {
-      _log('Cell lock error: $e');
-    } finally {
-      state = state.copyWith(busy: false);
-    }
+    final p = int.tryParse(pci.trim());
+    final e = int.tryParse(earfcn.trim());
+    if (enable && (p == null || p < 0 || p > 503 || e == null || e < 0)) return _notify('cell_lock_invalid');
+    await _routerJob((r) async {
+      await _serial(() => r.lockCell(pci: '${p ?? 0}', earfcn: '${e ?? 0}', enable: enable));
+      _notify(enable ? 'cell_lock_sent' : 'cell_lock_cleared');
+    });
   }
+
+  Future<void> loadSms() => _routerJob((r) async {
+        state = state.copyWith(sms: await _serial(r.getSms));
+      });
+
+  Future<void> deleteSms(SmsMessage m) => _routerJob((r) async {
+        await _serial(() => r.deleteSms(m.id));
+        state = state.copyWith(sms: state.sms?.where((x) => x.id != m.id).toList());
+      });
 
   void _updateAlignmentPeaks(UnifiedSignal sig) {
     final curR = parseDbNum(sig.rsrp5g) ?? parseDbNum(sig.rsrp4g);
@@ -571,157 +962,79 @@ class MawjaController extends Notifier<MawjaAppState> {
     );
   }
 
+  /// While active, the signal is read every 2 seconds whatever the chosen interval is.
   Future<void> toggleAlignment(bool enable) async {
-    _alignTimer?.cancel();
-    if (!enable) {
-      try {
-        await WakelockPlus.disable();
-      } catch (_) {}
+    if (enable) {
+      final curR = parseDbNum(state.signal?.rsrp5g) ?? parseDbNum(state.signal?.rsrp4g);
+      final curS = parseDbNum(state.signal?.sinr5g) ?? parseDbNum(state.signal?.sinr4g);
+      state = state.copyWith(alignmentActive: true, baselineRsrp: curR, peakRsrp: curR, peakSinr: curS);
+    } else {
       state = state.copyWith(alignmentActive: false);
-      return;
     }
+    _scheduleRefresh();
     try {
-      await WakelockPlus.enable();
+      await WakelockPlus.toggle(enable: enable);
     } catch (_) {}
-    final curR = parseDbNum(state.signal?.rsrp5g) ?? parseDbNum(state.signal?.rsrp4g);
-    final curS = parseDbNum(state.signal?.sinr5g) ?? parseDbNum(state.signal?.sinr4g);
-    state = state.copyWith(alignmentActive: true, baselineRsrp: curR, peakRsrp: curR, peakSinr: curS);
-    if (_router != null) {
-      _alignTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
-        if (!state.alignmentActive || _router == null) return;
-        try {
-          final sig = await _router!.getSignal();
-          state = state.copyWith(signal: sig);
-          _updateAlignmentPeaks(sig);
-        } catch (_) {}
+  }
+
+  Future<void> runSpeedTest() => _job(() async {
+        state = state.copyWith(
+          dlMbps: 0,
+          ulMbps: 0,
+          speedProgress: 0,
+          bufferbloatGrade: '--',
+          clearSpeedPings: true,
+        );
+        final res = await _lab.measureDownloadMbps(
+          onProgress: (mbps, p) => state = state.copyWith(dlMbps: mbps, speedProgress: p),
+        );
+        state = state.copyWith(
+          dlMbps: res.dlMbps,
+          ulMbps: res.ulMbps,
+          speedProgress: 1.0,
+          speedProvider: res.provider,
+          idlePingMs: res.idlePingMs,
+          loadedPingMs: res.loadedPingMs,
+          bufferbloatGrade: res.bufferbloatGrade,
+        );
+        _log('Speedtest (${res.provider}): DL ${res.dlMbps} / UL ${res.ulMbps} Mbps | Bufferbloat ${res.bufferbloatGrade}');
       });
-    }
-  }
 
-  Future<void> runSpeedTest() async {
-    if (state.busy) return;
-    state = state.copyWith(
-      busy: true,
-      dlMbps: 0,
-      ulMbps: 0,
-      speedProgress: 0,
-      bufferbloatGrade: '--',
-      clearSpeedPings: true,
-    );
-    try {
-      final res = await _lab.measureDownloadMbps(
-        onProgress: (mbps, p) => state = state.copyWith(dlMbps: mbps, speedProgress: p),
-      );
-      state = state.copyWith(
-        dlMbps: res.dlMbps,
-        ulMbps: res.ulMbps,
-        speedProgress: 1.0,
-        speedProvider: res.provider,
-        idlePingMs: res.idlePingMs,
-        loadedPingMs: res.loadedPingMs,
-        bufferbloatGrade: res.bufferbloatGrade,
-      );
-      _log('Speedtest (${res.provider}): DL ${res.dlMbps} / UL ${res.ulMbps} Mbps | Bufferbloat ${res.bufferbloatGrade}');
-    } finally {
-      state = state.copyWith(busy: false);
-    }
-  }
+  Future<void> runPingMatrix() =>
+      _job(() async => state = state.copyWith(pingMatrixRows: await _lab.runPingMatrix()));
 
-  Future<void> runPingMatrix() async {
-    if (state.busy) return;
-    state = state.copyWith(busy: true);
-    try {
-      final rows = await _lab.runPingMatrix();
-      state = state.copyWith(pingMatrixRows: rows);
-    } finally {
-      state = state.copyWith(busy: false);
-    }
-  }
+  Future<void> runStunCgnat() => _job(() async {
+        final res = await _lab.detectStunNat();
+        state = state.copyWith(stunNat: res);
+        _log('STUN NAT: ${res.natType}');
+      });
 
-  Future<void> runStunCgnat() async {
-    if (state.busy) return;
-    state = state.copyWith(busy: true);
-    try {
-      final res = await _lab.detectStunNat();
-      state = state.copyWith(stunNat: res);
-      _log('STUN NAT: ${res.natType}');
-    } finally {
-      state = state.copyWith(busy: false);
-    }
-  }
+  Future<void> runDnsBench(String routerIp) =>
+      _job(() async => state = state.copyWith(dnsRows: await _lab.runDnsBenchmark(routerIp: routerIp)));
 
-  Future<void> runDnsBench(String routerIp) async {
-    if (state.busy) return;
-    state = state.copyWith(busy: true);
-    try {
-      final rows = await _lab.runDnsBenchmark(routerIp: routerIp);
-      state = state.copyWith(dnsRows: rows);
-    } finally {
-      state = state.copyWith(busy: false);
-    }
-  }
+  Future<void> runIpv4VsIpv6() =>
+      _job(() async => state = state.copyWith(ipv4VsIpv6: await _lab.runIpv4VsIpv6Check()));
 
-  Future<void> runIpv4VsIpv6() async {
-    if (state.busy) return;
-    state = state.copyWith(busy: true);
-    try {
-      final res = await _lab.runIpv4VsIpv6Check();
-      state = state.copyWith(ipv4VsIpv6: res);
-    } finally {
-      state = state.copyWith(busy: false);
-    }
-  }
+  Future<void> readWifi5Ghz() => _routerJob((r) async {
+        state = state.copyWith(wifiHealth: await _serial(() => (r as TpLinkController).getWifi5ghzHealth()));
+      });
 
-  Future<void> readWifi5Ghz() async {
-    if (!state.connected || _router is! TpLinkController || state.busy) return;
-    state = state.copyWith(busy: true);
-    try {
-      final h = await (_router as TpLinkController).getWifi5ghzHealth();
-      state = state.copyWith(wifiHealth: h);
-    } catch (e) {
-      _log('Wi-Fi 5 GHz read error: $e');
-    } finally {
-      state = state.copyWith(busy: false);
-    }
-  }
+  Future<void> disableIqos() => _routerJob((r) async {
+        final off = await _serial(() => (r as TpLinkController).disableIqos());
+        state = state.copyWith(iqosEnabled: !off);
+        _log('DEV2_IQOS ${off ? 'disabled' : 'is still on'}.');
+      });
 
-  Future<void> disableIqos() async {
-    if (!state.connected || _router is! TpLinkController || state.busy) return;
-    state = state.copyWith(busy: true);
-    try {
-      await (_router as TpLinkController).disableIqos();
-      state = state.copyWith(iqosEnabled: false);
-      _log('DEV2_IQOS disabled.');
-    } catch (e) {
-      _log('IQOS error: $e');
-    } finally {
-      state = state.copyWith(busy: false);
-    }
-  }
+  Future<void> toggleFullconeNat(bool enable) => _routerJob((r) async {
+        await _serial(() => (r as TpLinkController).setFullconeNat(enable));
+        state = state.copyWith(fullconeEnabled: enable);
+        _log('Full-Cone NAT -> ${enable ? 'ON' : 'OFF'}.');
+      });
 
-  Future<void> toggleFullconeNat(bool enable) async {
-    if (!state.connected || _router is! TpLinkController || state.busy) return;
-    state = state.copyWith(busy: true);
-    try {
-      await (_router as TpLinkController).setFullconeNat(enable);
-      state = state.copyWith(fullconeEnabled: enable);
-      _log('Full-Cone NAT -> ${enable ? 'ON' : 'OFF'}.');
-    } catch (e) {
-      _log('Full-Cone NAT error: $e');
-    } finally {
-      state = state.copyWith(busy: false);
-    }
-  }
-
-  Future<void> setAntennaMode(String mode) async {
-    if (!state.connected || _router is! TpLinkController) return;
-    try {
-      await (_router as TpLinkController).setAntennaMode(mode);
-      _log('Antenna mode set to $mode.');
-    } catch (e) {
-      _log('Antenna error: $e');
-    }
-  }
+  Future<void> setAntennaMode(String mode) => _routerJob((r) async {
+        await _serial(() => r.setAntennaMode(mode));
+        _notify('antenna_set', {'mode': mode});
+      });
 
   Future<void> copyDiagnostics() async {
     final text = ProfileStore.buildRedactedReport(
@@ -730,6 +1043,11 @@ class MawjaController extends Notifier<MawjaAppState> {
       deviceInfo: state.deviceInfo,
     );
     await Clipboard.setData(ClipboardData(text: text));
-    _log('Redacted diagnostics copied.');
+    _notify('copied');
+  }
+
+  Future<void> copyText(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    _notify('copied');
   }
 }

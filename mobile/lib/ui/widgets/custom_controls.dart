@@ -1,4 +1,4 @@
-/// Bespoke high-craft UI controls: MawjaWaveLogo, CompactLangPill, RouterPickerSheet, BandTile, ConnectRequiredGate.
+/// Shared controls: logo, language pill, router picker, band tile, connect gate, dialogs.
 library;
 
 import 'dart:math';
@@ -347,4 +347,42 @@ class _RouterPickerBodyState extends State<_RouterPickerBody> {
       },
     );
   }
+}
+
+/// Yes/no question before something that cannot be undone or can cut the service.
+Future<bool> confirmAction(BuildContext context, AppLanguage lang, {required String text, required String action}) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: MawjaColors.surface,
+        content: Text(text),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(MawjaStrings.of(lang, 'cancel'))),
+          ElevatedButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(action)),
+        ],
+      ),
+    ) ??
+    false;
+
+/// Asks for a name. Null when cancelled or left empty.
+Future<String?> askName(BuildContext context, AppLanguage lang, {required String title, required String label}) async {
+  var name = '';
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: MawjaColors.surface,
+      title: Text(title),
+      content: TextField(
+        autofocus: true,
+        onChanged: (v) => name = v,
+        onSubmitted: (_) => Navigator.of(ctx).pop(true),
+        decoration: InputDecoration(labelText: label),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(MawjaStrings.of(lang, 'cancel'))),
+        ElevatedButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(title)),
+      ],
+    ),
+  );
+  return ok == true && name.trim().isNotEmpty ? name.trim() : null;
 }

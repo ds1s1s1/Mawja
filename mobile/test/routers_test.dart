@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mawja_mobile/routers/huawei_controller.dart';
+import 'package:mawja_mobile/routers/router_models.dart';
 import 'package:mawja_mobile/routers/tplink_controller.dart';
 import 'package:mawja_mobile/routers/tplink_ex_crypto.dart';
 import 'package:mawja_mobile/routers/zte_controller.dart';
@@ -123,7 +124,7 @@ void main() {
       expect(sig.sinr5g, '22.5dB');
       expect(sig.rxBytesPerSec, 26638345);
 
-      expect(await ctrl.reattachWan(pollInterval: Duration.zero, maxPolls: 5), isTrue);
+      expect(await ctrl.reattachWan(pollInterval: const Duration(milliseconds: 20)), isTrue);
 
       final scanned = await ctrl.scanNativeBands(target: '5g', pollInterval: Duration.zero, maxAttempts: 3);
       expect(scanned.length, 2);
@@ -234,6 +235,329 @@ void main() {
       final sig = await zte.getSignal();
       expect(sig.isEndc, isTrue);
       expect(sig.bandDisplay, 'B3 + n78');
+    });
+  });
+
+  test('BandLock text stays short when a router lists every band', () {
+    expect('${const BandLock()}', 'auto');
+    expect('${const BandLock(lteHex: '5', nrBands: [78])}', 'B1 + B3 + n78');
+    expect('${const BandLock(lteHex: '7a0080800d5', nrBands: [1, 78])}', '12× 4G + 2× 5G');
+  });
+
+  group('toggleMobileData', () {
+    test('switches data back on after errors, and reports a refused "off"', () async {
+      final calls = <bool>[];
+      var failures = 2;
+      await toggleMobileData(
+        set: (on) async {
+          calls.add(on);
+          if (on && failures-- > 0) throw Exception('busy');
+        },
+        waitForDrop: () async => throw Exception('read failed'),
+        retryDelay: Duration.zero,
+      );
+      expect(calls, [false, true, true, true]);
+
+      calls.clear();
+      await expectLater(
+        toggleMobileData(
+          set: (on) async {
+            calls.add(on);
+            if (!on) throw Exception('timeout');
+          },
+          waitForDrop: () async {},
+          retryDelay: Duration.zero,
+        ),
+        throwsException,
+      );
+      expect(calls, [false, true]);
+    });
+  });
+
+  group('Huawei protocol', () {
+    const none = <String, String>{};
+    String xml(Map<String, String> m) => '<response>${m.entries.map((e) => '<${e.key}>${e.value}</${e.key}>').join()}</response>';
+
+    test('login values match the reference library', () {
+      expect(
+        HuaweiController.scramClientProof(
+          password: 'Test-Pass1',
+          saltHex: '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff',
+          iterations: 100,
+          clientNonce: 'ab' * 32,
+          serverNonce: '${'ab' * 32}SERVERNONCE123',
+        ),
+        '8249f54f1014ab1c2617eeaba76ac46fe7cf081b8c4baf996443560795f01371',
+      );
+      expect(
+        HuaweiController.legacyPasswordHash('admin', 'Test-Pass1', 'TOKEN1'),
+        'M2JkYzZiYzlhODg5NDUyMDg4ZGI4ZTM3ZjJiNDE2MGI1NDA1YTVjOTRjMzhkYWQwMWVkMTFhYTMwNzliMGZhNA==',
+      );
+    });
+
+    test('login uses each CSRF token once and later writes use the token the router handed out', () async {
+      final posts = <(String, String?)>[];
+      final hw = HuaweiController(
+        ip: '192.168.8.1',
+        password: 'pw',
+        transport: (method, uri, headers, body) async {
+          final path = uri.path.replaceFirst('/api/', '');
+          if (method == 'GET') {
+            if (path == 'webserver/token') return (statusCode: 200, body: xml({'token': 'T0'}), headers: none);
+            if (path == 'user/state-login') {
+              return (statusCode: 200, body: xml({'State': '-1', 'password_type': '4'}), headers: none);
+            }
+            return (statusCode: 200, body: '<html/>', headers: none);
+          }
+          posts.add((path, headers['__RequestVerificationToken']));
+          if (path == 'user/challenge_login') {
+            return (
+              statusCode: 200,
+              body: xml({'salt': '0011', 'servernonce': 'abc', 'iterations': '1'}),
+              headers: {'__requestverificationtoken': 'T1'},
+            );
+          }
+          if (path == 'user/authentication_login') {
+            return (
+              statusCode: 200,
+              body: '<response/>',
+              headers: {'__requestverificationtokenone': 'T2', '__requestverificationtokentwo': 'T3'},
+            );
+          }
+          return (statusCode: 200, body: '<response>OK</response>', headers: {'__requestverificationtoken': 'T4'});
+        },
+      );
+      await hw.connect();
+      await hw.deleteSms('5');
+      await hw.deleteSms('6');
+      expect(posts, [
+        ('user/challenge_login', 'T0'),
+        ('user/authentication_login', 'T1'),
+        ('sms/delete-sms', 'T2'),
+        ('sms/delete-sms', 'T3'),
+      ]);
+    });
+
+    test('a wrong password stops at once', () async {
+      var logins = 0;
+      final hw = HuaweiController(
+        ip: '192.168.8.1',
+        password: 'bad',
+        transport: (method, uri, headers, body) async {
+          if (uri.path.endsWith('_login')) logins++;
+          if (uri.path.endsWith('challenge_login')) {
+            return (statusCode: 200, body: xml({'salt': '0011', 'servernonce': 'abc', 'iterations': '1'}), headers: none);
+          }
+          if (uri.path.endsWith('authentication_login')) {
+            return (statusCode: 200, body: '<error><code>108006</code></error>', headers: none);
+          }
+          return (statusCode: 200, body: '<response/>', headers: none);
+        },
+      );
+      await expectLater(hw.connect(), throwsA(isA<HuaweiApiException>().having((e) => e.code, 'code', '108006')));
+      expect(logins, 2);
+    });
+
+    test('secondary cells are read by position', () {
+      final c = HuaweiController.parseSecCells('640704,N77,100MHz,364,-87dBm,-10dB,-64dBm,20dB;', nr: true).single;
+      expect((c.bandLabel, c.dlBwMhz, c.pci, c.arfcn, c.rsrp, c.sinr), ('n77', 100, '364', '640704', '-87dBm', '20dB'));
+      expect(HuaweiController.parseSecCells('', nr: false), isEmpty);
+    });
+
+    /// Router that keeps (or ignores) the last net-mode write.
+    HuaweiController netModeRouter({required bool keeps}) {
+      var state = {'NetworkMode': '00', 'NetworkBand': '3FFFFFFF', 'LTEBand': '4', 'NRBand': '7'};
+      return HuaweiController(
+        ip: '192.168.8.1',
+        password: 'pw',
+        transport: (method, uri, headers, body) async {
+          if (method == 'POST' && keeps) state = HuaweiController.parseFlatXml(body!);
+          return (statusCode: 200, body: method == 'POST' ? '<response>OK</response>' : xml(state), headers: none);
+        },
+      );
+    }
+
+    test('5G bands are sent as a mask and read back, n78 included', () async {
+      final hw = netModeRouter(keeps: true);
+      await hw.applyBands(lteHex: '5', nrBands: [77, 78]);
+      final lock = await hw.getBandLock();
+      expect(lock!.lteBands, [1, 3]);
+      expect(lock.nrBands, [77, 78]);
+      await hw.applyBands(lteHex: 'AUTO');
+      expect((await hw.getBandLock())!.lteBands.length, greaterThan(40));
+    });
+
+    test('an OK that changes nothing is an error', () async {
+      await expectLater(
+        netModeRouter(keeps: false).applyBands(lteHex: '5'),
+        throwsA(isA<HuaweiApiException>().having((e) => e.code, 'code', 'READBACK_MISMATCH')),
+      );
+    });
+
+    test('SMS list', () async {
+      final hw = HuaweiController(
+        ip: '192.168.8.1',
+        password: 'pw',
+        transport: (method, uri, headers, body) async => (
+          statusCode: 200,
+          body: '<response><Count>1</Count><Messages><Message><Smstat>0</Smstat><Index>40001</Index>'
+              '<Phone>STC</Phone><Content>a &amp; b</Content><Date>2026-12-22 18:05:00</Date></Message></Messages></response>',
+          headers: none,
+        ),
+      );
+      final m = (await hw.getSms()).single;
+      expect((m.id, m.phone, m.content, m.unread), ('40001', 'STC', 'a & b', true));
+    });
+  });
+
+  group('ZTE protocol', () {
+    test('write token matches the reference formula', () {
+      expect(ZteController.writeToken('BD_MC801A_B01', 'CR1', 'RD9'), 'f84525d19f7a970f38741d4c341f1b23');
+      expect(
+        ZteController.writeToken('BD_MC888_B05', '', 'RD9'),
+        '742F611EE0301FF20BC9CEB44410CCCFE99A9A28B30BD121D8FBB42ECD4AF2AD',
+      );
+    });
+
+    late List<Map<String, String>> posts;
+    late Map<String, Object> fields;
+    late String Function(Map<String, String> form) answer;
+    late int rd;
+
+    setUp(() {
+      posts = [];
+      rd = 0;
+      answer = (_) => 'success';
+      fields = {'LD': 'aa', 'wa_inner_version': 'BD_MC801A_B01', 'cr_version': 'CR1'};
+    });
+
+    ZteController zte() => ZteController(
+          ip: '192.168.0.1',
+          password: 'pw',
+          pollInterval: Duration.zero,
+          transport: (method, uri, headers, body) async {
+            if (method == 'POST') {
+              final form = Uri.splitQueryString(body!);
+              posts.add(form);
+              return (statusCode: 200, body: '{"result":"${answer(form)}"}', headers: <String, String>{});
+            }
+            return (statusCode: 200, body: jsonEncode({...fields, 'RD': 'RD${rd++}'}), headers: <String, String>{});
+          },
+        );
+
+    test('each write carries a fresh token', () async {
+      await zte().applyBands(lteHex: '5', nrBands: [78]);
+      expect(posts.map((p) => p['goformId']), ['SET_BEARER_PREFERENCE', 'BAND_SELECT', 'WAN_PERFORM_NR5G_BAND_LOCK']);
+      expect(posts.map((p) => p['AD']), [
+        for (var i = 0; i < 3; i++) ZteController.writeToken('BD_MC801A_B01', 'CR1', 'RD$i'),
+      ]);
+      expect(posts[1]['lte_band_mask'], '0x5');
+      expect(posts[2]['nr5g_band_mask'], '78');
+    });
+
+    test('a refused write logs in again once, then fails loudly', () async {
+      answer = (form) => form['goformId'] == 'LOGIN' ? '0' : 'failure';
+      await expectLater(zte().deleteSms('3'), throwsA(isA<ZteException>()));
+      expect(posts.map((p) => p['goformId']), ['DELETE_SMS', 'LOGIN', 'DELETE_SMS']);
+    });
+
+    test('a wrong password is tried once', () async {
+      answer = (_) => '3';
+      await expectLater(zte().connect(), throwsA(isA<ZteException>()));
+      expect(posts, hasLength(1));
+    });
+
+    test('hex cell id and PCI become decimal, and the real SINR fields are read', () async {
+      fields.addAll({'cell_id': '1E24102', 'lte_pci': '8E', 'lte_rsrp': '-90', 'lte_snr': '12', 'Z5g_SINR': '20', 'loginfo': 'ok'});
+      final s = await zte().getSignal();
+      expect((s.cellId, s.pci, s.sinr4g, s.sinr5g), ('31604994', '142', '12dB', '20dB'));
+    });
+
+    test('band lock is unknown when the firmware does not report it', () async {
+      expect(await zte().getBandLock(), isNull);
+      fields.addAll({'lte_band_lock': '0x5', 'nr5g_nsa_band_lock': '77,78'});
+      expect(await zte().getBandLock(), const BandLock(lteHex: '5', nrBands: [77, 78]));
+      fields['lte_band_lock'] = ZteController.allLteBandsMask;
+      expect((await zte().getBandLock())!.lteBands, isEmpty);
+    });
+
+    test('SMS text and date are decoded', () async {
+      fields['messages'] = [
+        {'id': '9', 'number': 'STC', 'content': '0645063102310628', 'tag': '1', 'date': '26,12,22,18,5,09,+12'},
+      ];
+      final m = (await zte().getSms()).single;
+      expect((m.id, m.content.length, m.date, m.unread), ('9', 4, '2026-12-22 18:05', true));
+    });
+  });
+
+  group('TP-Link band lock and SMS', () {
+    late TpLinkExCrypto crypto;
+    late List<String> sent;
+    late Map<String, Object> rows;
+
+    setUp(() {
+      crypto = TpLinkExCrypto(
+        aesKey: Uint8List.fromList(utf8.encode('1234567890abcdef')),
+        aesIv: Uint8List.fromList(utf8.encode('fedcba0987654321')),
+      );
+      sent = [];
+      rows = {
+        'DEV2_LTE_WAN_CFG': [{'networkPreferredModeSelected': '4G Preferred'}],
+        'DEV2_LTE_BAND_SEARCH': [{'selectedMode': '2', 'selectedBand': 'N78;B3;B1'}],
+        'DEV2_LTE_SMS_RECVMSGBOX': [{'totalNumber': '1'}],
+        'DEV2_LTE_SMS_RECVMSGENTRY': [
+          [
+            {'index': '4', 'from': 'STC', 'content': 'hi', 'receivedTime': '2026-12-22T18:05:00', 'unread': '1', 'stack': '2,0,0,0,0,0'},
+          ],
+        ],
+      };
+    });
+
+    TpLinkController tp() => TpLinkController(
+          ip: '192.168.1.1',
+          password: 'pw',
+          crypto: crypto,
+          transport: (method, uri, headers, body) async {
+            if (uri.path.endsWith('cgi/getGDPRParm')) {
+              return (statusCode: 200, body: 'var nn="${'A1B2C3D4' * 32}";var ee="010001";var seq="1";', headers: <String, String>{});
+            }
+            if (method == 'GET') {
+              return (statusCode: 200, body: '<script>var token="tok-1";</script>', headers: <String, String>{});
+            }
+            final plain = crypto.aesDecrypt(RegExp(r'data=([^\r\n]+)').firstMatch(body!)!.group(1)!);
+            if (plain.contains('"/cgi/login"')) {
+              return (statusCode: 200, body: crypto.aesEncrypt(r'$.ret=0;'), headers: <String, String>{});
+            }
+            sent.add(plain);
+            final oid = rows.keys.where((k) => plain.contains(k)).firstOrNull;
+            return (
+              statusCode: 200,
+              body: crypto.aesEncrypt(jsonEncode({'errorcode': 0, 'data': rows[oid] ?? [{}]})),
+              headers: <String, String>{},
+            );
+          },
+        );
+
+    test('reads the lock and accepts the same bands in another order', () async {
+      final ctrl = tp();
+      expect(await ctrl.getBandLock(), const BandLock(lteHex: '5', nrBands: [78], mode: '4G Preferred'));
+      expect(await ctrl.applyBands(lteHex: '5', nrBands: [78]), isTrue);
+    });
+
+    test('a lock the router did not keep is an error', () async {
+      await expectLater(
+        tp().applyBands(lteHex: '4'),
+        throwsA(isA<TpLinkActException>().having((e) => e.code, 'code', 'READBACK_MISMATCH')),
+      );
+    });
+
+    test('reads SMS and deletes by the row the router gave', () async {
+      final ctrl = tp();
+      final m = (await ctrl.getSms()).single;
+      expect((m.id, m.date, m.unread), ('4', '2026-12-22 18:05:00', true));
+      await ctrl.deleteSms('4');
+      expect(sent.last, contains('2,0,0,0,0,0'));
+      await expectLater(ctrl.deleteSms('99'), throwsA(isA<TpLinkActException>()));
     });
   });
 }

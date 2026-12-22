@@ -1,4 +1,4 @@
-/// Tab 2: Gated until connected; bespoke 2-line BandTiles, 14 Saudi Presets, Network Mode & Native Scan.
+/// Tab 2: band selection and lock, own presets, Saudi presets, network mode and router scan.
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -113,6 +113,64 @@ class BandsScreen extends ConsumerWidget {
                   title: Text(t('safe_lock'), style: const TextStyle(fontSize: 13)),
                   value: st.safeLock,
                   onChanged: ctrl.setSafeLock,
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(t('auto_reattach'), style: const TextStyle(fontSize: 13)),
+                  value: st.autoReattach,
+                  onChanged: ctrl.setAutoReattach,
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(t('custom_presets'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                if (st.customPresets.isEmpty)
+                  Text(t('custom_presets_hint'), style: const TextStyle(fontSize: 12, color: MawjaColors.textMuted)),
+                for (final p in st.customPresets)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    onTap: !st.busy ? () => ctrl.applyCustomPreset(p) : null,
+                    title: Text(p.name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    subtitle: Text(
+                      p.label,
+                      textDirection: TextDirection.ltr,
+                      style: MawjaTypography.mono.copyWith(fontSize: 11, color: MawjaColors.textMuted),
+                    ),
+                    trailing: IconButton(
+                      tooltip: t('delete'),
+                      icon: const Icon(Icons.delete_outline, size: 20),
+                      onPressed: () async {
+                        final text = MawjaStrings.format(st.lang, 'delete_preset_q', {'name': p.name});
+                        if (await confirmAction(context, st.lang, text: text, action: t('delete'))) {
+                          await ctrl.deleteCustomPreset(p.name);
+                        }
+                      },
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: st.selected4g.isEmpty && st.selected5g.isEmpty
+                      ? null
+                      : () async {
+                          final name = await askName(
+                            context,
+                            st.lang,
+                            title: t('save_preset'),
+                            label: t('preset_name'),
+                          );
+                          if (name != null) await ctrl.saveCustomPreset(name);
+                        },
+                  icon: const Icon(Icons.bookmark_add_outlined, size: 20),
+                  label: Text(t('save_preset')),
                 ),
               ],
             ),

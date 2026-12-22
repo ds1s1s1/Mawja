@@ -1,7 +1,10 @@
-/// Full PC v6.2.0 parity: all 20 router models, 14 Saudi presets, band metadata, DNS & ping servers.
+/// Router models, Saudi band presets, band metadata, DNS and ping servers. Mirrors the desktop app's constants.py.
 library;
 
-const String appVersion = '6.2.0';
+const String appVersion = '7.0.0';
+
+/// Seconds between signal reads. 0 is off.
+const List<int> refreshIntervals = [0, 3, 5, 10, 30];
 const int rfSentinel = 268435455; // 0x0FFFFFFF
 
 enum RouterEngineType { tplink, huawei, zte }
@@ -28,7 +31,7 @@ class RouterModelSpec {
   final String nrAuto;
 }
 
-/// Complete 20-model catalog matching `ds1_router_lock/constants.py` v6.2.0.
+/// Same catalog as `ds1_router_lock/constants.py`.
 const List<RouterModelSpec> supportedRouterModels = [
   // TP-Link
   RouterModelSpec(brand: 'TP-Link', name: 'TP-Link Archer NX600 (5G)', engine: RouterEngineType.tplink, defaultIp: '192.168.1.1', autoHex: 'AUTO'),
@@ -102,7 +105,7 @@ class BandPreset {
   final String descKey;
 }
 
-/// All 14 Saudi presets matching `ds1_router_lock/constants.py` v6.2.0.
+/// Same presets as `ds1_router_lock/constants.py`.
 const List<BandPreset> saudiBandPresets = [
   BandPreset(label: 'B3 + n77 + n78', lteHex: '4', nrBands: [77, 78], descKey: 'preset_stc_fast'),
   BandPreset(label: 'B1 + B3 + B40 + n77 + n78', lteHex: '8000000005', nrBands: [77, 78], descKey: 'preset_5g_balanced'),

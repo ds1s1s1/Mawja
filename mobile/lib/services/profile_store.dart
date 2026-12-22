@@ -8,6 +8,7 @@ import 'package:network_info_plus/network_info_plus.dart';
 
 import '../core/constants.dart';
 import '../routers/router_models.dart';
+import 'signal_history.dart';
 
 class RouterProfile {
   const RouterProfile({
@@ -42,6 +43,8 @@ class ProfileStore {
       : _storage = storage ?? const FlutterSecureStorage();
 
   static const String _profilesKey = 'mawja_profiles_v1';
+  static const String _settingsKey = 'mawja_settings_v1';
+  static const String _historyKey = 'mawja_history_v1';
   final FlutterSecureStorage _storage;
 
   Future<List<RouterProfile>> loadProfiles() async {
@@ -66,6 +69,30 @@ class ProfileStore {
     );
   }
 
+  Future<Map<String, dynamic>> loadSettings() async {
+    try {
+      final decoded = jsonDecode(await _storage.read(key: _settingsKey) ?? '{}');
+      return decoded is Map<String, dynamic> ? decoded : const {};
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> saveSettings(Map<String, dynamic> settings) =>
+      _storage.write(key: _settingsKey, value: jsonEncode(settings));
+
+  Future<List<SignalSample>> loadHistory() async {
+    try {
+      final decoded = jsonDecode(await _storage.read(key: _historyKey) ?? '[]');
+      return [for (final row in decoded as List) SignalSample.fromJson(row as List)];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> saveHistory(List<SignalSample> history) =>
+      _storage.write(key: _historyKey, value: jsonEncode(history));
+
   Future<String?> detectWifiGateway() async {
     try {
       final gw = await NetworkInfo().getWifiGatewayIP();
@@ -81,7 +108,7 @@ class ProfileStore {
     Map<String, String> deviceInfo = const {},
   }) {
     final buf = StringBuffer()
-      ..writeln('=== Mawja Mobile $appVersion Diagnostic Report ===')
+      ..writeln('=== Mawja (phone) $appVersion diagnostic report ===')
       ..writeln('Model: $model')
       ..writeln('DeviceInfo: ${deviceInfo['model_name'] ?? ''} ${deviceInfo['software_version'] ?? ''}'.trim())
       ..writeln('Tech: ${signal?.techBadge ?? '--'}')

@@ -1,4 +1,4 @@
-/// Tab 5: Watchdogs, DEV2_IQOS, Full-Cone NAT, Antenna Port, Outdoor Contrast, Diagnostics & BiDi-safe Logs.
+/// Tab 5: guards, SMS, router extras, contrast, diagnostics and the log.
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,7 +6,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n.dart';
 import '../../core/theme.dart';
+import '../../routers/router_models.dart' show SmsMessage;
 import '../../state/mawja_controller.dart';
+import '../../ui/widgets/custom_controls.dart';
 
 class MoreScreen extends ConsumerWidget {
   const MoreScreen({super.key});
@@ -28,23 +30,28 @@ class MoreScreen extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(t('guards_title'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Text(t('guards_note'), style: const TextStyle(fontSize: 12, color: MawjaColors.warn)),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(t('band_guard'), style: const TextStyle(fontSize: 13)),
+                  subtitle: Text(t('band_guard_desc'), style: const TextStyle(fontSize: 11, color: MawjaColors.textMuted)),
                   value: st.bandGuard,
-                  onChanged: st.connected ? ctrl.setBandGuard : null,
+                  onChanged: ctrl.setBandGuard,
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(t('guard_5g'), style: const TextStyle(fontSize: 13)),
+                  subtitle: Text(t('guard_5g_desc'), style: const TextStyle(fontSize: 11, color: MawjaColors.textMuted)),
                   value: st.guard5g,
-                  onChanged: st.connected ? ctrl.setGuard5g : null,
+                  onChanged: ctrl.setGuard5g,
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(t('ca_keepalive'), style: const TextStyle(fontSize: 13)),
+                  subtitle: Text(t('ca_keepalive_desc'), style: const TextStyle(fontSize: 11, color: MawjaColors.textMuted)),
                   value: st.caKeepalive,
-                  onChanged: st.connected ? ctrl.setCaKeepalive : null,
+                  onChanged: ctrl.setCaKeepalive,
                 ),
               ],
             ),
@@ -79,18 +86,61 @@ class MoreScreen extends ConsumerWidget {
                     ),
                     const Divider(height: 20),
                   ],
-                  Text(t('antenna_port'), style: const TextStyle(fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: modes
-                        .map((m) => OutlinedButton(
-                              onPressed: () => ctrl.setAntennaMode(m),
-                              child: Text(m.toUpperCase()),
-                            ))
-                        .toList(),
+                  if (modes.isNotEmpty) ...[
+                    Text(t('antenna_port'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: modes
+                          .map((m) => OutlinedButton(
+                                onPressed: st.busy ? null : () => ctrl.setAntennaMode(m),
+                                child: Text(m.toUpperCase()),
+                              ))
+                          .toList(),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+        if (st.connected) ...[
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: Text(t('sms_title'), style: const TextStyle(fontWeight: FontWeight.w700))),
+                      OutlinedButton(onPressed: st.busy ? null : ctrl.loadSms, child: Text(t('sms_load'))),
+                    ],
                   ),
+                  if (st.sms?.isEmpty ?? false)
+                    Text(t('sms_empty'), style: const TextStyle(fontSize: 12, color: MawjaColors.textMuted)),
+                  for (final m in st.sms ?? const <SmsMessage>[])
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        '\u2068${m.phone}\u2069 · \u2068${m.date}\u2069',
+                        style: TextStyle(fontSize: 12, fontWeight: m.unread ? FontWeight.w700 : FontWeight.w400),
+                      ),
+                      subtitle: SelectableText(m.content, style: const TextStyle(fontSize: 13)),
+                      trailing: IconButton(
+                        tooltip: t('delete'),
+                        icon: const Icon(Icons.delete_outline, size: 20),
+                        onPressed: st.busy
+                            ? null
+                            : () async {
+                                if (await confirmAction(context, st.lang, text: t('sms_delete_q'), action: t('delete'))) {
+                                  await ctrl.deleteSms(m);
+                                }
+                              },
+                      ),
+                    ),
                 ],
               ),
             ),

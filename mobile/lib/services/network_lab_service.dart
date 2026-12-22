@@ -60,6 +60,21 @@ class Ipv4Ipv6Result {
 }
 
 class NetworkLabService {
+  /// A few empty DNS-sized packets, enough traffic to keep the carrier from dropping aggregated bands.
+  Future<void> keepAlive() async {
+    RawDatagramSocket? sock;
+    try {
+      sock = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+      for (var i = 0; i < 3; i++) {
+        sock.send(Uint8List(64), InternetAddress('1.1.1.1'), 53);
+      }
+    } catch (_) {
+      // offline: the other guards deal with that
+    } finally {
+      sock?.close();
+    }
+  }
+
   /// Builds an RFC 5389 STUN Binding Request (20 bytes).
   static Uint8List buildStunBindingRequest(Uint8List txId) {
     final bd = ByteData(20)

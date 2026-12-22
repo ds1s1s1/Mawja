@@ -1,4 +1,4 @@
-/// Mawja Mobile Material 3 Obsidian Graphite theme with bundled IBM Plex Sans Arabic & JetBrains Mono.
+/// Dark theme with the bundled IBM Plex Sans Arabic and JetBrains Mono fonts.
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -43,6 +43,11 @@ ThemeData buildMawjaTheme({bool outdoorHighContrast = false}) {
       surface: MawjaColors.surface,
       primary: MawjaColors.primary,
       secondary: MawjaColors.endc,
+      // Selected tab and segments.
+      secondaryContainer: Color(0xFF1D3F8F),
+      onSecondaryContainer: MawjaColors.textPrimary,
+      outline: Color(0x40FFFFFF),
+      outlineVariant: MawjaColors.hairline,
       error: MawjaColors.danger,
       onSurface: MawjaColors.textPrimary,
     ),
