@@ -21,8 +21,24 @@ CREATE INDEX IF NOT EXISTS events_ts ON events (profile, ts);
 CREATE TABLE IF NOT EXISTS speedtests (
     ts INTEGER, profile TEXT, dl REAL, ul REAL, ping REAL, jitter REAL, loaded REAL, band TEXT, provider TEXT);
 CREATE TABLE IF NOT EXISTS usage (day TEXT, profile TEXT, bytes INTEGER, PRIMARY KEY (day, profile));
-CREATE TABLE IF NOT EXISTS counters (profile TEXT PRIMARY KEY, bytes INTEGER);
+CREATE TABLE IF NOT EXISTS counters (profile TEXT PRIMARY KEY, bytes INTEGER, ts INTEGER);
 '''
+
+
+def _per_day(start, end, amount):
+    """Spread traffic evenly over the days it covers. The app may have been closed for some of them."""
+    start = min(start, end)
+    left, at = amount, start
+    while True:
+        date = time.localtime(at)
+        midnight = int(time.mktime((date.tm_year, date.tm_mon, date.tm_mday + 1, 0, 0, 0, 0, 0, -1)))
+        day = time.strftime('%Y-%m-%d', date)
+        if midnight > end:
+            yield day, left
+            return
+        part = amount * (midnight - at) // (end - start)
+        yield day, part
+        left, at = left - part, midnight
 
 
 class History:
@@ -80,17 +96,17 @@ class History:
         self._write('INSERT INTO speedtests VALUES (?,?,?,?,?,?,?,?,?)',
                     (int(ts or time.time()), profile, dl, ul, ping, jitter, loaded, band, provider))
 
-    def add_counter(self, profile, total_bytes, day=None):
-        """Feed the router's lifetime byte counter. Returns the bytes added to today."""
-        day = day or time.strftime('%Y-%m-%d')
+    def add_counter(self, profile, total_bytes, now=None):
+        """Feed the router's lifetime byte counter. Returns the bytes added since the last time."""
+        now = int(now or time.time())
         with self._lock:
-            row = self._db.execute('SELECT bytes FROM counters WHERE profile = ?', (profile,)).fetchone()
+            row = self._db.execute('SELECT bytes, ts FROM counters WHERE profile = ?', (profile,)).fetchone()
             # A smaller number means the router reset its counter, so all of it is new
             added = 0 if row is None else (total_bytes - row['bytes'] if total_bytes >= row['bytes'] else total_bytes)
-            self._db.execute('INSERT OR REPLACE INTO counters VALUES (?,?)', (profile, total_bytes))
-            if added:
+            self._db.execute('INSERT OR REPLACE INTO counters VALUES (?,?,?)', (profile, total_bytes, now))
+            for day, part in _per_day(row['ts'], now, added) if added else ():
                 self._db.execute('INSERT INTO usage VALUES (?,?,?) ON CONFLICT (day, profile) '
-                                 'DO UPDATE SET bytes = bytes + excluded.bytes', (day, profile, added))
+                                 'DO UPDATE SET bytes = bytes + excluded.bytes', (day, profile, part))
             self._db.commit()
         return added
 

@@ -31,7 +31,7 @@ from .constants import (
 from .extras import ExtrasMixin
 from .i18n import LANGUAGES, error_text, get_language, set_language, system_language, tr, tr_noop
 from .locales import TRANSLATIONS
-from .monitoring import LIVE_INTERVALS, MonitoringMixin
+from .monitoring import AUTH_ERRORS, LIVE_INTERVALS, MonitoringMixin
 from .routers.huawei import HuaweiController, decode_lte_band_mask
 from .routers.tplink import TPLinkController
 from .routers.zte import ZTEController
@@ -318,6 +318,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         self._window_hidden = False
         self._window_lock = threading.Lock()
         self._closed = False
+        self._shutdown_done = threading.Event()
         self._stop_event = threading.Event()
         self._sync_tasks = bool(sync_tasks)
 
@@ -329,6 +330,8 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         self._busy_label = ''
         self._cancel = threading.Event()
         self._connecting = False
+        self._link_epoch = 0  # goes up when the user connects or disconnects, so an older login gives up
+        self._failures = 0  # error messages shown so far, for the command line
 
         self._tplink_client = None
         self._huawei_client = None
@@ -417,6 +420,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 pass
 
     def _toast(self, message, level='info'):
+        self._failures += level == 'error'
         self._emit('toast', {'message': str(message), 'level': level, 'ts': time.strftime('%H:%M:%S')})
 
     def _append_log(self, text):
@@ -454,6 +458,8 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         except TaskCancelled:
             self._append_log(tr('Stopped.'))
             self._toast(tr('Stopped.'), level='warn')
+        except AUTH_ERRORS as e:
+            self._login_refused(e)
         except Exception as e:
             self._append_log(tr('Error: {error}', error=e))
             self._toast(error_text(e), level='error')
@@ -582,13 +588,20 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         self._device_info = {}
 
     def _shutdown(self):
-        """Called when the window closes for good, possibly from two places."""
+        """Called when the window closes for good, from the window's thread and from the main one.
+        The process ends with the main one, so the second caller waits for the first."""
         with self._window_lock:
-            if self._closed:
-                return
-            self._closed = True
-            mini = self._mini
-            self._window = self._mini = None
+            already, self._closed = self._closed, True
+            mini, self._mini, self._window = self._mini, None, None
+        if already:
+            self._shutdown_done.wait(60)
+            return
+        try:
+            self._close_everything(mini)
+        finally:
+            self._shutdown_done.set()
+
+    def _close_everything(self, mini):
         if mini is not None:
             mini.destroy()  # the process lives as long as any window does
         self._cancel.set()
@@ -679,6 +692,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         """The lock now on the router is the one the user wants. Remember it and let the band guard defend it."""
         is_auto = str(self._locked_hex_target).upper() == 'AUTO' and not self._locked_nr_list
         self._lock_armed = not is_auto
+        self._guard_relocks = 0
         locks = dict(self._settings.get('last_locks') or {})
         if is_auto:
             locks.pop(self._active_profile_name, None)
@@ -700,8 +714,22 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         finally:
             if not keep.value and self._active_engine:
                 self._append_log(tr('Putting the previous bands back...'))
-                self._apply_band_raw(*before, silent=True, allow_reattach=not self._closed)
+                # Set first: if the writes fail, the band guard must defend these and not the last test bands
+                self._locked_hex_target, self._locked_mode_target, self._locked_nr_list = before
                 self._lock_armed = armed
+                self._put_bands_back(*before)
+
+    def _put_bands_back(self, lte_hex, mode, nr_bands):
+        for attempt in range(3):
+            try:
+                self._apply_band_raw(lte_hex, mode, nr_bands, silent=True, allow_reattach=not self._closed)
+                return
+            except AUTH_ERRORS:
+                raise
+            except Exception as e:
+                error = e  # often just busy right after a band change
+                time.sleep(2)
+        raise RuntimeError(tr('Could not put the previous bands back: {error}', error=error))
 
     def _engine_capabilities(self, engine):
         """Honest capability matrix per router family (reflects live Huawei capability cache)."""
@@ -852,19 +880,22 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             'sim_pin': str(kept.get('sim_pin', '') if sim_pin is None else sim_pin).strip(),
             'auto_pin': bool(kept.get('auto_pin', False) if auto_pin is None else auto_pin),
         }
-        self._active_profile_name = clean_name
+        # While linked, the active profile is the one this router's data goes to. Saving another router must not change it.
+        linked = self._active_engine or self._want_link
+        if not linked or (self._active_model, self._active_ip) == (str(model or '').strip(), clean_ip):
+            self._active_profile_name = clean_name
         self._save_profiles()
         self._append_log(tr('Profile saved: {name}', name=clean_name))
         return _ok({
             'profiles': {k: dict(v) for k, v in self._profiles.items()},
-            'active_profile': self._active_profile_name,
+            'active_profile': clean_name,
         })
 
     def delete_profile(self, name):
         clean_name = str(name or '').strip()
         if clean_name not in self._profiles or len(self._profiles) <= 1:
             return _err(tr('The only profile left cannot be deleted.'))
-        if self._active_engine and clean_name == self._active_profile_name:
+        if (self._active_engine or self._want_link) and clean_name == self._active_profile_name:
             return _err(tr('Disconnect before deleting the profile in use.'))
         del self._profiles[clean_name]
         if self._active_profile_name == clean_name:
@@ -899,6 +930,8 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         if src in locks:
             locks[dst] = locks.pop(src)
             self._save_setting('last_locks', locks)
+        if self._settings.get('last_profile') == src:
+            self._save_setting('last_profile', dst)
         if self._active_profile_name == src:
             self._active_profile_name = dst
         save_profiles(self._profiles)
@@ -1046,6 +1079,9 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
     # ------------------------------------------------------------------ connection
 
     def connect(self, model, ip, password, profile_name=None):
+        return self._connect(model, ip, password, profile_name)
+
+    def _connect(self, model, ip, password, profile_name=None, keep_trying=False):
         clean_ip = str(ip or '').strip().replace('http://', '').replace('https://', '').strip('/')
         clean_pwd = str(password or '').strip()
         model_name = str(model or '').strip()
@@ -1062,6 +1098,8 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             if self._is_running_task or self._connecting:
                 return _err(tr('Stop the running task first.'))
             self._connecting = True
+            self._link_epoch += 1
+        epoch = self._link_epoch
 
         previous_name = self._active_profile_name
         self._active_profile_name = self._profile_for(str(profile_name or '').strip() or previous_name, model_name)
@@ -1080,26 +1118,33 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         def _task():
             try:
                 self._active_engine = None
-                self._open_router()
-                self._toast(tr('Connected'), level='success')
+                if self._open_router():
+                    self._toast(tr('Connected'), level='success')
             except Exception as e:
+                if epoch != self._link_epoch:
+                    return  # the user pressed Disconnect, which closed the session under this login
+                if keep_trying and not isinstance(e, AUTH_ERRORS):
+                    self._drop_link(tr('Connection error: {error}', error=e))
+                    return
                 self._want_link = False
                 self._active_engine = None
                 self._close_active_sessions()
-                if self._active_profile_name not in self._profiles:
-                    self._active_profile_name = previous_name
                 self._append_log(tr('Connection error: {error}', error=e))
                 self._emit('connection', self._connection_snapshot('failed'))
                 self._toast(error_text(e), level='error')
                 self._report_exception(e)
             finally:
+                if self._active_profile_name not in self._profiles:
+                    self._active_profile_name = previous_name
                 self._connecting = False
 
         self._spawn(_task)
         return _ok({'connecting': True})
 
     def _open_router(self):
-        """Log in to the router picked in connect() and show its first reading. Also used to reconnect."""
+        """Log in to the router picked in connect() and show its first reading. Also used to reconnect.
+        False when the user disconnected or closed the app meanwhile."""
+        epoch = self._link_epoch
         profile = ROUTER_MODELS[self._active_model]
         self._close_active_sessions()
         if profile['type'] == 'tplink':
@@ -1126,9 +1171,9 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             with self._api_lock:
                 client.connect()
                 first = client.get_signal()
-        if self._closed:
+        if self._closed or epoch != self._link_epoch:
             self._close_active_sessions()
-            return
+            return False
         self._active_engine = {'tplink': 'tplink', 'zte': 'zte'}.get(profile['type'], 'huawei')
         self._want_link = True
         self._retry_count = self._live_failures = 0
@@ -1147,6 +1192,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         self._emit('connection', self._connection_snapshot('connected'))
         self._auto_unlock_pin_if_needed()
         self._publish_signal(self._build_unified_signal(first, first.get('locked_hex')))
+        return True
 
     def _profile_for(self, name, model):
         """The profile to save this router in. Another model gets its own, so it cannot overwrite a saved password or PIN."""
@@ -1158,7 +1204,6 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         return name
 
     def _autosave_profile(self):
-        is_new = self._active_profile_name not in self._profiles
         self._profiles[self._active_profile_name or 'TP-Link NX600'] = {
             'model': self._active_model or '',
             'ip': self._active_ip,
@@ -1167,14 +1212,19 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             'auto_pin': self._auto_pin,
         }
         self._save_profiles()
-        if is_new:
-            self._emit('profiles', {'profiles': {k: dict(v) for k, v in self._profiles.items()},
-                                    'active_profile': self._active_profile_name})
+
+    def _save_pin_settings(self, **fields):
+        """Only these fields. The rest of a failed login attempt must not reach the saved profile."""
+        profile = self._profiles.get(self._active_profile_name)
+        if profile is not None:
+            profile.update(fields)
+            self._save_profiles()
 
     def disconnect(self):
         if self._is_running_task:
             return _err(tr('Stop the running task first.'))
         self._want_link = False
+        self._link_epoch += 1
         self._alignment_active = False
         self._advisor_action = None
         self._active_engine = None
@@ -1195,6 +1245,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         return _ok({'started': True})
 
     def _reboot_now(self):
+        self._last_guard_reboot = time.time()  # the internet guard must not add a second one
         try:
             with self._api_lock:
                 self._client.reboot()
@@ -1367,8 +1418,9 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             pass
 
     def _perform_wan_reattach(self, silent=False):
+        """True when the router took the command."""
         if not self._active_engine:
-            return
+            return False
         if not silent:
             self._append_log(tr('Reconnecting to the tower to refresh the route...'))
         try:
@@ -1376,9 +1428,13 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 res = self._client.reattach_wan()
             if isinstance(res, dict) and not res.get('ok') and not silent:
                 self._append_log(tr('WAN reattach did not report a connected state before timeout.'))
+            return True
+        except AUTH_ERRORS:
+            raise
         except Exception as e:
             if not silent:
                 self._append_log(tr('Error: {error}', error=e))
+            return False
 
     def _resolve_nr_bands_for_preset(self, lte_hex, mode='00', explicit_nr=None, preset_label=''):
         """Ensure 4G+5G presets/benchmarks never silently wipe 5G NR bands on TP-Link."""
@@ -1411,6 +1467,11 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
 
     def _apply_band_raw(self, lte_hex, mode='00', nr_bands_list=None, silent=False, allow_reattach=True):
         nr_bands = list(nr_bands_list or [])
+        # The router drops bands its network mode cannot use. Drop them here too, or the band guard sees a difference forever.
+        if str(mode) in ('03', '4G Only', '4G Preferred', '3G Only'):
+            nr_bands = []
+        elif str(mode) in ('08', '5G Only') and nr_bands:
+            lte_hex = 'AUTO'
         with self._api_lock:
             self._client.apply_band(lte_hex, mode, nr_bands)
         self._locked_hex_target = lte_hex
@@ -1460,7 +1521,9 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             return _err(tr('Connect to the router first.'))
 
         def _work():
-            self._perform_wan_reattach(silent=False)
+            if not self._perform_wan_reattach(silent=False):
+                self._toast(tr('The router did not reconnect. See the log.'), level='error')
+                return
             self._flush_windows_dns()
             self._pause(2.5)
             self._trigger_ca_burst()
@@ -1727,6 +1790,8 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                         idle_p, idle_j = self._measure_ping('1.1.1.1', count=3)
                         dl = measure_download_mbps(duration_sec=5.5, stop_check=self._stopping)
                         ul = measure_upload_mbps(duration_sec=3.0, stop_check=self._stopping)
+                    except AUTH_ERRORS:
+                        raise
                     except Exception as exc:
                         self._append_log(tr('   Skipped {band}: {error}', band=label, error=exc))
                         continue
@@ -1851,6 +1916,8 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                     self._append_log(tr('Testing {band}...', band=band_label))
                     try:
                         row = self._scan_one_band(band_label, band_number, band_hex)
+                    except AUTH_ERRORS:
+                        raise
                     except Exception as e:
                         self._append_log(tr('   Skipped {band}: {error}', band=band_label, error=e))
                         continue
@@ -1881,6 +1948,8 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             self._pause(1.5)
             try:
                 s = self._read_unified_signal()
+            except AUTH_ERRORS:
+                raise
             except Exception:
                 continue  # the router is busy while it changes bands
             # Until it lets go of the old band the reading belongs to that one
@@ -2051,6 +2120,8 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                     try:
                         nr_list = self._resolve_nr_bands_for_preset(mask, '00', preset_label=bands)
                         fields = measure() if self._try_bands(mask, nr_list) else None
+                    except AUTH_ERRORS:
+                        raise
                     except Exception as e:
                         self._append_log(tr('   Skipped {band}: {error}', band=bands, error=e))
                         continue
@@ -2166,7 +2237,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 if flag else tr('Auto unlock off.')
             )
             if self._active_model:
-                self._autosave_profile()
+                self._save_pin_settings(auto_pin=flag)
         elif key != 'ping_limit_ms':
             return _err(f'Unknown watchdog: {key}')
         self._save_setting('guards', self._guard_state())
@@ -2254,9 +2325,12 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 if self._alignment_sound and winsound and r4 > -135:
                     freq = max(300, min(2400, int(400 + norm_r * 700 + norm_s * 700)))
                     winsound.Beep(freq, 110)
+            except AUTH_ERRORS as e:
+                self._login_refused(e)
             except Exception:
                 pass
             time.sleep(1.0)
+        self._alignment_active = False
         self._emit('alignment', {'active': False})
 
     def _ca_keepalive_worker(self):
@@ -2354,6 +2428,8 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                         idle_p, idle_j = self._measure_ping('1.1.1.1', count=3)
                         dl = measure_download_mbps(duration_sec=5.5, stop_check=self._stopping)['dl_mbps']
                         ul = measure_upload_mbps(duration_sec=3.5, stop_check=self._stopping)['ul_mbps']
+                    except AUTH_ERRORS:
+                        raise
                     except Exception as exc:
                         self._append_log(tr('   Skipped {band}: {error}', band=m, error=exc))
                         continue
@@ -2543,7 +2619,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             reason = error_text(e)
         # Do not spend another try on the next reconnect
         self._auto_pin = False
-        self._autosave_profile()
+        self._save_pin_settings(auto_pin=False)
         self._notify(tr('Auto unlock failed: {error}', error=reason), 'error')
 
     def _send_pin(self, code):
@@ -2608,7 +2684,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                                     self._huawei_client.save_pin()
                             else:
                                 self._zte_client.set_pin_autosave(code, enable=True)
-                            self._autosave_profile()
+                            self._save_pin_settings(sim_pin=code)
                         except Exception as e:
                             self._append_log(tr('Could not save the PIN in the router: {error}', error=e))
                 else:
@@ -2646,6 +2722,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                     ok = bool(self._zte_client.enter_puk(puk_s, pin_s))
                 if ok:
                     self._saved_sim_pin = pin_s
+                    self._save_pin_settings(sim_pin=pin_s)
                     self._append_log(tr('SIM unlocked with the PUK and the new PIN is set.'))
                 else:
                     self._append_log(tr('PUK rejected. Careful: tries are limited and the SIM can be blocked for good.'))

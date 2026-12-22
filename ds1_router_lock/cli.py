@@ -3,6 +3,7 @@
 import argparse
 import ctypes
 import json
+import os
 import re
 import sys
 
@@ -13,13 +14,25 @@ from .signal_utils import band_mask
 COMMANDS = ('status', 'lock', 'auto', 'reattach', 'reboot', 'speedtest', 'profiles')
 
 
+def _grandparent_pid():
+    info = (ctypes.c_void_p * 6)()  # PROCESS_BASIC_INFORMATION, the last field is the parent's id
+    kernel32 = ctypes.WinDLL('kernel32')
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    parent = ctypes.c_void_p(kernel32.OpenProcess(0x1000, False, os.getppid()))
+    ctypes.windll.ntdll.NtQueryInformationProcess(parent, 0, info, ctypes.sizeof(info), None)
+    kernel32.CloseHandle(parent)
+    return info[5] or 0
+
+
 def _use_parent_console():
     """The packaged exe is a window program, so it has to ask for the console it was started from.
     With the output sent to a file or a pipe it gets that as usual."""
     if sys.stdout is not None:
         return
     try:
-        if ctypes.windll.kernel32.AttachConsole(-1):
+        # The one-file exe runs as a child of its own unpacker, which has no console either
+        attach = ctypes.windll.kernel32.AttachConsole
+        if attach(-1) or attach(ctypes.c_uint32(_grandparent_pid())):
             sys.stdout = sys.stderr = open('CONOUT$', 'w', encoding='utf-8', buffering=1)
     except (AttributeError, OSError):
         pass
@@ -64,7 +77,7 @@ def main(argv):
               file=sys.stderr)
         return 2
 
-    first_log = len(api._logs)
+    first_log, failures = len(api._logs), api._failures
     try:
         api.connect(profile['model'], profile['ip'], profile['password'], name)
         if not api._active_engine:
@@ -82,11 +95,12 @@ def main(argv):
         data = {'bands': sig.get('band_disp'), 'lock': api._lock_label(), 'rsrp_4g': sig.get('rsrp_str'),
                 'sinr_4g': sig.get('sinr_str'), 'rsrp_5g': sig.get('rsrp_5g'), 'sinr_5g': sig.get('sinr_5g'),
                 'pci': sig.get('pci'), 'earfcn': sig.get('earfcn'), **sig.get('cell', {})}
-        if args.command == 'speedtest':
-            data.update(api._db.speedtests(name, limit=1)[0])
-        wanted = {'lte_hex': f'{band_mask(bands[0]):X}', 'nr_bands': bands[1]}
+        wanted = {'lte_hex': f'{band_mask(bands[0]):X}', 'nr_bands': bands[1]}  # nothing for auto
+        failed = not result['ok'] or api._failures > failures
         # Safe-Lock may have gone back to the old bands
-        failed = not result['ok'] or (args.command == 'lock' and not api._same_lock(wanted))
+        failed = failed or (args.command in ('lock', 'auto') and not api._same_lock(wanted))
+        if args.command == 'speedtest' and not failed:
+            data.update(api._db.speedtests(name, limit=1)[0])
         if args.json:
             print(json.dumps(data, ensure_ascii=False))
         else:

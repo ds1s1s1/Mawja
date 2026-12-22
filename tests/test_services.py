@@ -139,9 +139,14 @@ class ServicesWindowsNetAndWatchdogsTests(unittest.TestCase):
         self.assertEqual(reverted_args, [('5', '00', [77, 78])])
 
         # Drift when router switched to B3+n77 instead of B1+B3+n77+n78
-        self.assertTrue(watchdogs.check_band_guard_drift('tplink', fake_tp, '5', '00', [77, 78]))
+        self.assertTrue(watchdogs.check_band_guard_drift('tplink', fake_tp, '5', [77, 78]))
         # No drift when exact match
-        self.assertFalse(watchdogs.check_band_guard_drift('tplink', fake_tp, '4', '00', [77]))
+        self.assertFalse(watchdogs.check_band_guard_drift('tplink', fake_tp, '4', [77]))
+        huawei = mock.Mock()
+        huawei.get_net_mode.return_value = {'LTEBand': '7A0080800D5', 'NRBand': '20000000000000000000'}
+        self.assertFalse(watchdogs.check_band_guard_drift('huawei', huawei, 'AUTO', [77, 78]))
+        huawei.get_net_mode.return_value['NRBand'] = '7FFFFFFFFFFFFFFF'
+        self.assertTrue(watchdogs.check_band_guard_drift('huawei', huawei, 'AUTO', [77, 78]))
 
 
 class MeasurementTests(unittest.TestCase):

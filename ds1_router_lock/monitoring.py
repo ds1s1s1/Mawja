@@ -13,6 +13,7 @@ from .routers.zte import ZTEAuthError
 from .services.history import History
 from .services.ping import ping_once
 from .services.watchdogs import check_band_guard_drift
+from .storage import load_settings
 
 AUTH_ERRORS = (HuaweiAuthError, TPLinkAuthError, ZTEAuthError)
 
@@ -24,7 +25,8 @@ GUARD_EVERY = 15
 OUTAGE_AFTER = 3         # failed internet checks in a row, one per guard round
 REBOOT_AFTER = 180       # seconds without internet before the guard may reboot the router
 REBOOT_GAP = 3600        # and never more often than this
-NR_REATTACH_GAP = 600
+REATTACH_GAP = 600       # between reconnects by the ping or 5G guard, doubled each time it did not help
+MAX_RELOCKS = 3          # locks in a row that did not stick before the band guard lets go
 SCHEDULE_ACTIONS = ('reboot', 'reattach', 'preset', 'auto', 'speedtest')
 GB = 1_000_000_000
 
@@ -50,7 +52,8 @@ class MonitoringMixin:
         self._ping_strikes = 0
         self._nr_seen = False
         self._nr_misses = 0
-        self._last_nr_reattach = 0.0
+        self._guard_reattaches = {}  # guard: (tries in a row, time of the last one)
+        self._guard_relocks = 0
         self._last_guard_error = ''
 
         self._schedule_done = {}
@@ -83,7 +86,7 @@ class MonitoringMixin:
         try:
             sig = self._read_unified_signal()
         except AUTH_ERRORS as e:
-            self._drop_link(tr('Connection error: {error}', error=e), retry=False)
+            self._login_refused(e)
             return 1.0
         except Exception as e:
             self._live_failures += 1
@@ -142,7 +145,6 @@ class MonitoringMixin:
     # ---------------------------------------------------------------- losing and finding the router
 
     def _drop_link(self, message, retry=True, delay=0):
-        self._append_log(message)
         self._active_engine = None
         self._close_active_sessions()
         self._live_failures = 0
@@ -150,23 +152,27 @@ class MonitoringMixin:
         self._retry_count = 0
         self._retry_at = time.time() + (delay or RETRY_DELAYS[0])
         self._emit('connection', self._connection_snapshot('reconnecting' if retry else 'failed'))
-        if not retry:
+        if retry:
+            self._append_log(message)
+        else:
             self._notify(message, 'error')
+
+    def _login_refused(self, error):
+        """Never repeat a refused password: the router locks the account after a few."""
+        self._drop_link(tr('Connection error: {error}', error=error), retry=False)
 
     def _try_reconnect(self):
         self._connecting = True
         try:
-            self._open_router()
+            if self._open_router():
+                self._append_log(tr('Back online with the router.'))
         except AUTH_ERRORS as e:
-            # Never repeat a refused password: the router locks the account after a few
-            self._drop_link(tr('Connection error: {error}', error=e), retry=False)
+            self._login_refused(e)
         except Exception:
             self._active_engine = None
             self._close_active_sessions()
             self._retry_count += 1
             self._retry_at = time.time() + RETRY_DELAYS[min(self._retry_count, len(RETRY_DELAYS) - 1)]
-        else:
-            self._append_log(tr('Back online with the router.'))
         finally:
             self._connecting = False
 
@@ -177,6 +183,8 @@ class MonitoringMixin:
             for tick in (self._internet_tick, self._guard_tick, self._schedule_tick):
                 try:
                     tick()
+                except AUTH_ERRORS as e:
+                    self._login_refused(e)
                 except Exception as e:
                     text = str(e)
                     if text != self._last_guard_error:
@@ -220,9 +228,32 @@ class MonitoringMixin:
             self._with_task(tr('Reconnecting...'), lambda: self._perform_wan_reattach(silent=True))
         elif (self._net_guard_reboot and now - self._outage_since >= REBOOT_AFTER
               and now - self._last_guard_reboot >= REBOOT_GAP):
-            self._last_guard_reboot = now
             self._notify(tr('Internet guard: still no internet, restarting the router.'), 'warn')
             self._reboot_now()
+
+    def _guard_reattach(self, guard, message):
+        """Reconnect to the tower, waiting twice as long each time while it does not help."""
+        tries, last = self._guard_reattaches.get(guard, (0, 0.0))
+        if tries and time.time() - last < REATTACH_GAP * 2 ** min(tries - 1, 4):
+            return
+        self._guard_reattaches[guard] = (tries + 1, time.time())
+        self._append_log(message)
+        self._with_task(tr('Reconnecting...'), lambda: self._perform_wan_reattach(silent=True))
+
+    def _guard_happy(self, guard):
+        if guard in self._guard_reattaches:
+            self._guard_reattaches[guard] = (1, self._guard_reattaches[guard][1])
+
+    def _adopt_saved_lock(self):
+        """True when the command line changed the lock meanwhile. That one counts now, so do not fight it."""
+        name = self._active_profile_name
+        saved = load_settings().get('last_locks') or {}
+        if saved.get(name) == (self._settings.get('last_locks') or {}).get(name):
+            return False
+        self._settings['last_locks'] = saved
+        self._sync_lock_from_router()
+        self._emit('connection', self._connection_snapshot())
+        return True
 
     def _guard_tick(self):
         if not self._active_engine or self._is_running_task or self._alignment_active or self._outage_since:
@@ -230,29 +261,41 @@ class MonitoringMixin:
         if self._ping_guard:
             target_ip = PING_SERVERS.get(self._ping_server_label, '1.1.1.1')
             average, _ = self._measure_ping(target_ip, count=3)
-            self._ping_strikes = self._ping_strikes + 1 if average is None or average > self._ping_limit_ms else 0
+            # No answer at all says nothing about the line: the server may be blocked, and outages have their own guard
+            if average is None or average <= self._ping_limit_ms:
+                self._ping_strikes = 0
+                if average is not None:
+                    self._guard_happy('ping')
+            else:
+                self._ping_strikes += 1
             if self._ping_strikes >= 2:
                 self._ping_strikes = 0
-                self._append_log(tr('Ping guard: ping is high, reconnecting...'))
-                self._with_task(tr('Reconnecting...'), lambda: self._perform_wan_reattach(silent=True))
+                self._guard_reattach('ping', tr('Ping guard: ping is high, reconnecting...'))
 
         if self._guard_5g and self._nr_seen:
             sig = self._read_unified_signal()
             if sig['nr_active']:
                 self._nr_misses = 0
+                self._guard_happy('nr')
             else:
                 self._nr_misses += 1
                 self._trigger_ca_burst()
-                if self._nr_misses >= 4 and time.time() - self._last_nr_reattach > NR_REATTACH_GAP:
-                    self._last_nr_reattach = time.time()
-                    self._append_log(tr('5G guard: 5G did not come back, reconnecting...'))
-                    self._with_task(tr('Reconnecting...'), lambda: self._perform_wan_reattach(silent=True))
+                if self._nr_misses >= 4:
+                    self._guard_reattach('nr', tr('5G guard: 5G did not come back, reconnecting...'))
 
         if self._band_guard and self._lock_armed:
             with self._api_lock:
-                differs = check_band_guard_drift(self._active_engine, self._client, self._locked_hex_target,
-                                                 self._locked_mode_target, self._locked_nr_list)
-            if differs:
+                differs = check_band_guard_drift(
+                    self._active_engine, self._client, self._locked_hex_target, self._locked_nr_list)
+            if not differs:
+                self._guard_relocks = 0
+            elif self._adopt_saved_lock():
+                pass
+            elif self._guard_relocks >= MAX_RELOCKS:
+                self._lock_armed = False
+                self._notify(tr('Band guard: the router keeps leaving your lock, so the guard stopped. Lock again to restart it.'), 'warn')
+            else:
+                self._guard_relocks += 1
                 self._notify(tr('Band guard: the router left your lock, putting it back.'), 'warn')
                 self._db.add_event(self._active_profile_name, 'guard', self._lock_label())
                 self._with_task(tr('Locking bands...'), lambda: self._apply_band_raw(

@@ -202,6 +202,69 @@ class FlowTests(unittest.TestCase):
         again.restore_last_lock()
         self.assertEqual(self.router.lock[0], '4')
 
+    def test_guard_accepts_a_4g_only_lock_with_5g_bands_ticked(self):
+        api = self.connected()
+        real = self.router.apply_band
+        self.router.apply_band = lambda hex_, mode='00', nr=None: real(hex_, mode, [] if mode == '03' else nr)
+        api.apply_custom_bands([3], [77, 78], '03')
+        self.assertTrue(api._lock_armed)
+        self.router.applied.clear()
+        api._guard_tick()
+        self.assertEqual(self.router.applied, [])
+
+    def test_guard_lets_go_of_a_lock_the_router_keeps_dropping(self):
+        api = self.connected()
+        api.apply_custom_bands([3], [], '00')
+        self.router.applied.clear()
+        for _ in range(10):
+            self.router.lock = ('10000000', '5G/4G', [])
+            api._guard_tick()
+        self.assertEqual(len(self.router.applied), monitoring.MAX_RELOCKS)
+        self.assertFalse(api._lock_armed)
+
+    def test_guard_takes_over_a_lock_made_on_the_command_line(self):
+        api = self.connected()
+        api.apply_custom_bands([3], [], '00')
+        with mock.patch.object(bridge, 'TPLinkController', return_value=self.router), redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(['lock', 'B1', '--profile', self._testMethodName]), 0)
+        self.router.applied.clear()
+        api._guard_tick()
+        api._guard_tick()
+        self.assertEqual((self.router.applied, api._lock_label(), api._lock_armed), ([], 'B1', True))
+
+    def test_a_failed_restore_is_retried_and_never_defends_the_test_band(self):
+        api = self.connected()
+        api.apply_custom_bands([1, 3], [], '00')
+        real, failing = self.router.apply_band, [0]
+
+        def flaky(hex_, mode='00', nr=None):
+            if hex_ == '5' and failing[0]:
+                failing[0] -= 1
+                raise OSError('busy')
+            real(hex_, mode, nr)
+
+        self.router.apply_band = flaky
+        failing[0] = 1
+        api.scan_towers()
+        self.assertEqual(self.router.lock[0], '5')
+        failing[0] = 3
+        api.scan_towers()
+        self.assertNotEqual(self.router.lock[0], '5')
+        api._guard_tick()
+        self.assertEqual(self.router.lock[0], '5')
+
+    def test_the_main_thread_waits_for_the_window_thread_to_finish_closing(self):
+        api = self.connected(lock=('5', '5G/4G', []))
+        self.sleep.stop()
+        api._is_running_task = True
+        threading.Thread(target=api._shutdown, daemon=True).start()
+        while not api._closed:
+            time.sleep(0.01)
+        threading.Timer(0.3, api._release_task).start()
+        api._shutdown()
+        self.sleep.start()
+        self.assertTrue(self.router.closed)
+
     # ------------------------------------------------------------ profiles and settings
 
     def test_saved_pin_survives_reconnecting_and_saving(self):
@@ -229,6 +292,37 @@ class FlowTests(unittest.TestCase):
         self.assertEqual((saved['Home']['password'], saved['Home']['sim_pin']), ('brovi-pw', '1234'))
         self.assertEqual((api._active_profile_name, saved['TP-Link Archer NX600']['sim_pin']), ('TP-Link Archer NX600', ''))
         self.assertEqual(self.got('profiles')[-1]['active_profile'], 'TP-Link Archer NX600')
+
+    def test_saving_or_deleting_while_linked_does_not_mix_up_routers(self):
+        model = 'TP-Link Archer NX600 (5G)'
+        api = self.connected()
+        home = self._testMethodName
+        api.save_profile('Office', model, '10.0.0.1', 'office-pw', sim_pin='4321')
+        self.router.error = OSError('gone')
+        for _ in range(monitoring.LOST_AFTER):
+            api._live_tick()
+        self.assertFalse(api.delete_profile(home)['ok'])
+        self.router.error, api._retry_at = None, 0
+        with mock.patch.object(bridge, 'TPLinkController', return_value=self.router):
+            api._live_tick()
+        self.assertEqual(api._active_engine, 'tplink')
+        office = storage.load_profiles()['Office']
+        self.assertEqual((office['ip'], office['password'], office['sim_pin']), ('10.0.0.1', 'office-pw', '4321'))
+
+    def test_a_mistyped_password_does_not_replace_the_saved_one(self):
+        api = self.make()
+        model = 'Brovi H155-383 (5G)'
+        api.save_profile('Home', model, '192.168.8.1', 'right', sim_pin='1234')
+        with mock.patch.object(bridge, 'HuaweiController', side_effect=OSError('refused')):
+            api.connect(model, '192.168.8.1', 'wrong', 'Home')
+        api.set_watchdog('auto_pin', True)
+        saved = storage.load_profiles()['Home']
+        self.assertEqual((saved['password'], saved['sim_pin'], saved['auto_pin']), ('right', '1234', True))
+
+    def test_rename_is_remembered_for_the_next_start(self):
+        api = self.connected()
+        api.rename_profile(self._testMethodName, 'Zed')
+        self.assertEqual(self.make(settings=storage.load_settings())._active_profile_name, 'Zed')
 
     def test_network_errors_are_readable(self):
         import requests
@@ -301,6 +395,82 @@ class FlowTests(unittest.TestCase):
         api._live_tick()
         self.assertFalse(api._want_link)
         self.assertEqual(self.got('connection')[-1]['status'], 'failed')
+
+    def test_a_refused_password_is_never_repeated_by_guards_scans_or_alignment(self):
+        from ds1_router_lock.routers.tplink import TPLinkAuthError
+        for name in ('guards', 'scan', 'alignment'):
+            with self.subTest(name):
+                api = self.connected()
+                api.apply_custom_bands([3], [], '00')
+                calls = []
+
+                def refuse(*_args, **_kwargs):
+                    calls.append(1)
+                    raise TPLinkAuthError('71235')
+
+                self.router.get_signal = self.router.apply_band = self.router.get_band_search_info = refuse
+                if name == 'guards':
+                    with mock.patch.object(api._stop_event, 'wait', side_effect=[False] * 5 + [True]), \
+                            mock.patch.object(api, '_internet_up', return_value=True):
+                        api._watchdogs_worker()
+                elif name == 'scan':
+                    self.router.get_band_search_info = lambda: {'selected_mode': '2', 'sel_4g': ['3'], 'network_mode': '5G/4G'}
+                    api.scan_towers()
+                else:
+                    api._alignment_active = True
+                    api._alignment_worker()
+                self.assertLessEqual(len(calls), 2)
+                self.assertIsNone(api._active_engine)
+                self.assertFalse(api._want_link)
+
+    def test_stop_trying_wins_over_a_login_in_progress(self):
+        api = self.connected()
+        api._drop_link('gone')
+        api._retry_at = 0
+
+        def slow_login(*_args, **_kwargs):
+            api.disconnect()
+            return self.router
+
+        with mock.patch.object(bridge, 'TPLinkController', side_effect=slow_login):
+            api._live_tick()
+        self.assertIsNone(api._active_engine)
+        self.assertFalse(api._want_link)
+
+    def test_auto_connect_keeps_trying_until_the_network_is_up(self):
+        api = self.make(settings={'auto_connect': True})
+        api.save_profile('Home', 'TP-Link Archer NX600 (5G)', '192.168.1.1', 'pw')
+        with mock.patch.object(bridge, 'TPLinkController', side_effect=OSError('no network')):
+            api._auto_connect()
+        api._retry_at = 0
+        with mock.patch.object(bridge, 'TPLinkController', return_value=self.router):
+            api._live_tick()
+        self.assertEqual(api._active_engine, 'tplink')
+
+    def test_ping_guard_backs_off_and_ignores_a_silent_server(self):
+        api = self.connected()
+        api.set_watchdog('ping_guard', True, 100)
+        clock = [1_000_000.0]
+        with mock.patch.object(monitoring.time, 'time', side_effect=lambda: clock[0]):
+            for average, expected in ((None, 0), (150.0, 3)):
+                self.router.reattached = 0
+                with mock.patch.object(api, '_measure_ping', return_value=(average, 1.0)):
+                    for _ in range(140):  # 35 minutes
+                        clock[0] += monitoring.GUARD_EVERY
+                        api._guard_tick()
+                self.assertEqual(self.router.reattached, expected)
+
+    def test_a_manual_reboot_during_an_outage_is_not_followed_by_another(self):
+        api = self.connected()
+        api.set_watchdog('net_guard', True)
+        api.set_watchdog('net_guard_reboot', True)
+        self.router.reboot = mock.Mock()
+        api._outage_since, api._outage_strikes, api._outage_reattached = time.time() - 9999, 5, True
+        api.reboot()
+        api._active_engine, api._tplink_client = 'tplink', self.router
+        with mock.patch.object(api, '_internet_up', return_value=False):
+            api._internet_tick()
+        self.router.reboot.assert_called_once()
 
     def test_disconnect_by_hand_is_final(self):
         api = self.connected()
@@ -410,6 +580,11 @@ class FlowTests(unittest.TestCase):
             self.assertEqual(self.router.lock, ('4', '00', [78]))
             self.router.dead_bands = {28}
             self.assertEqual(cli.main(['lock', 'b28', '--profile', 'CLI']), 1)
+            self.router.reboot = self.router.reattach_wan = mock.Mock(side_effect=OSError('no'))
+            for command in ('reboot', 'reattach'):
+                self.assertEqual(cli.main([command, '--profile', 'CLI']), 1, command)
+            with mock.patch.object(bridge, 'run_ookla_cli_speedtest', side_effect=RuntimeError('no server')):
+                self.assertEqual(cli.main(['speedtest', '--profile', 'CLI']), 1)
         self.assertEqual(json.loads(out.getvalue().splitlines()[0])['lock'], 'B3 + n78')
         with self.assertRaises(SystemExit):
             cli.parse_bands(['B3', 'x9'])

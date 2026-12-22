@@ -6,12 +6,6 @@ import os
 import pathlib
 import sys
 
-# Windowed PyInstaller builds have no stdout/stderr; redirect cleanly.
-if sys.stdout is None:
-    sys.stdout = io.StringIO()
-if sys.stderr is None:
-    sys.stderr = io.StringIO()
-
 from . import __version__, cli, desktop
 from .bridge import MawjaAPI
 from .constants import APP_NAME
@@ -71,7 +65,8 @@ def connect_window(api, window, start_hidden):
 
     def on_closing():
         options = api._desktop_options()
-        if options['close_to_tray'] and api._tray and not api._exiting:
+        windows_shuts_down = ctypes.windll.user32.GetSystemMetrics(0x2000)  # SM_SHUTTINGDOWN
+        if options['close_to_tray'] and api._tray and not api._exiting and not windows_shuts_down:
             window.hide()
             api._window_hidden = True
             return False
@@ -97,6 +92,9 @@ def main():
     args = sys.argv[1:]
     if args and args[0] in (*cli.COMMANDS, '-h', '--help'):
         sys.exit(cli.main(args))
+    # Windowed PyInstaller builds have no stdout/stderr; redirect cleanly.
+    sys.stdout = sys.stdout or io.StringIO()
+    sys.stderr = sys.stderr or io.StringIO()
     start_hidden = '--minimized' in args
 
     try:

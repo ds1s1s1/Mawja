@@ -1,6 +1,6 @@
 """Safe-Lock dead-man's switch & multi-vendor Band Guard drift checks."""
 
-from ..signal_utils import band_mask
+from ..signal_utils import band_mask, hex_to_band_numbers
 
 
 def snapshot_band_state(engine, client):
@@ -72,7 +72,7 @@ def verify_or_revert_band_lock(
     return {'ok': False, 'reverted': reverted, 'reason': reason}
 
 
-def check_band_guard_drift(engine, client, locked_hex, locked_mode, locked_nr_list):
+def check_band_guard_drift(engine, client, locked_hex, locked_nr_list):
     """Return True if the router's active band lock drifted away from the expected target."""
     target_hex = str(locked_hex or 'AUTO').strip().upper().replace('0X', '')
     if target_hex == 'AUTO' and not (locked_nr_list or []):
@@ -80,6 +80,13 @@ def check_band_guard_drift(engine, client, locked_hex, locked_mode, locked_nr_li
 
     if engine == 'huawei' and client is not None:
         net = client.get_net_mode() or {}
+        if locked_nr_list and net.get('NRBand'):
+            nr = set(hex_to_band_numbers(net['NRBand']))  # empty for "everything"
+            # A router without one of the bands leaves it out, which is not a change
+            if not nr or not nr <= set(locked_nr_list):
+                return True
+        if target_hex == 'AUTO':
+            return False
         curr_hex = str(net.get('LTEBand', '')).strip().upper().replace('0X', '')
         try:
             return bool(curr_hex) and int(curr_hex, 16) != int(target_hex, 16)
@@ -94,7 +101,6 @@ def check_band_guard_drift(engine, client, locked_hex, locked_mode, locked_nr_li
         info = client.get_band_search_info() or {}
         if str(info.get('selected_mode', '')).strip() == '1':
             return True
-        from ..signal_utils import hex_to_band_numbers
         expected_4g = sorted(str(b) for b in hex_to_band_numbers(target_hex))
         expected_5g = sorted(str(n) for n in (locked_nr_list or []))
         actual_4g = sorted(str(b) for b in (info.get('sel_4g') or []))

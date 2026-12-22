@@ -130,9 +130,10 @@ class ExtrasMixin:
 
     def _apply_backup(self, data):
         incoming = dict(data.get('settings') or {})
-        schedule = self.save_schedule(incoming.pop('schedule', None))
-        if not schedule['ok']:
-            raise ValueError(schedule['error'])
+        if 'schedule' in incoming:
+            schedule = self.save_schedule(incoming.pop('schedule'))
+            if not schedule['ok']:
+                raise ValueError(schedule['error'])
         presets = [p for p in incoming.pop('custom_presets', None) or [] if isinstance(p, dict)]
         for p in presets:
             self.save_custom_preset(p.get('name'), p.get('bands_4g'), p.get('bands_5g'), p.get('mode', '00'))
@@ -191,7 +192,8 @@ class ExtrasMixin:
         """Runs once when the window is up."""
         profile = self._profiles.get(self._active_profile_name) or {}
         if self._desktop_options()['auto_connect'] and profile.get('password'):
-            self.connect(profile['model'], profile['ip'], profile['password'], self._active_profile_name)
+            # Right after Windows starts the network may not be up yet
+            self._connect(profile['model'], profile['ip'], profile['password'], self._active_profile_name, keep_trying=True)
 
     def _notify(self, message, level='info'):
         """Log and toast. Goes to the notification area as well when the window is out of sight."""

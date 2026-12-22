@@ -33,9 +33,17 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual((rows[0]['rsrp4_min'], rows[0]['rsrp4_max']), (-100.0, -90.0))
 
     def test_usage_counts_only_what_was_added_and_survives_a_counter_reset(self):
-        added = [self.db.add_counter('Home', total, day='2026-12-22') for total in (5000, 5600, 5600, 100, 150)]
+        noon = time.mktime((2026, 12, 22, 12, 0, 0, 0, 0, -1))
+        added = [self.db.add_counter('Home', total, noon) for total in (5000, 5600, 5600, 100, 150)]
         self.assertEqual(added, [0, 600, 0, 100, 50])
         self.assertEqual(self.db.usage('Home', '2026-12-01'), [{'day': '2026-12-22', 'bytes': 750}])
+
+    def test_usage_while_the_app_was_closed_is_spread_over_the_days(self):
+        start = time.mktime((2026, 11, 29, 12, 0, 0, 0, 0, -1))
+        self.db.add_counter('Home', 1000, start)
+        self.db.add_counter('Home', 5000, start + 2 * 86400)
+        self.assertEqual(self.db.usage('Home', '2026-11-01'), [
+            {'day': '2026-11-29', 'bytes': 1000}, {'day': '2026-11-30', 'bytes': 2000}, {'day': '2026-12-01', 'bytes': 1000}])
 
     def test_old_samples_are_dropped_on_open(self):
         self.db.add_sample('Home', SIG, ts=time.time() - (KEEP_DAYS + 1) * 86400)
