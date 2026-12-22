@@ -14,7 +14,10 @@ COMMANDS = ('status', 'lock', 'auto', 'reattach', 'reboot', 'speedtest', 'profil
 
 
 def _use_parent_console():
-    """The packaged exe is a window program, so it has to ask for the console it was started from."""
+    """The packaged exe is a window program, so it has to ask for the console it was started from.
+    With the output sent to a file or a pipe it gets that as usual."""
+    if sys.stdout is not None:
+        return
     try:
         if ctypes.windll.kernel32.AttachConsole(-1):
             sys.stdout = sys.stderr = open('CONOUT$', 'w', encoding='utf-8', buffering=1)
@@ -34,16 +37,16 @@ def parse_bands(words):
 
 
 def main(argv):
+    _use_parent_console()
     parser = argparse.ArgumentParser(prog='mawja', description='Control the router from the command line.')
     parser.add_argument('command', choices=COMMANDS)
     parser.add_argument('bands', nargs='*', help='for lock: B3 B1 n78')
     parser.add_argument('--profile', help='saved profile to use (the last one by default)')
     parser.add_argument('--json', action='store_true', help='print the result as JSON')
     args = parser.parse_args(argv)
-    if getattr(sys, 'frozen', False):
-        _use_parent_console()
-    elif hasattr(sys.stdout, 'reconfigure'):
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8', errors='replace')
 
     api = MawjaAPI(start_background_loops=False, sync_tasks=True)
     if args.command == 'profiles':
