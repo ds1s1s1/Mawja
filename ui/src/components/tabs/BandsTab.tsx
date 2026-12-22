@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertTriangle, Bookmark, Lock, Plus, Radio, Sparkles, Wifi, X, Zap } from 'lucide-react';
+import { AlertTriangle, Bookmark, History, Lock, LockOpen, Plus, Radio, Sparkles, Wifi, X, Zap } from 'lucide-react';
 import type {
   BootstrapData,
   ConnectionState,
@@ -31,6 +31,8 @@ interface BandsTabProps {
   setNetMode: (m: string) => void;
   actions: {
     applyCustomBands: (b4: number[], b5: number[], mode: string) => void;
+    resetBands: () => void;
+    restoreLastLock: () => void;
     applyBandPreset: (mask: string, mode: string, nr?: number[], label?: string) => void;
     saveCustomPreset: (name: string, b4: number[], b5: number[], mode: string) => void;
     deleteCustomPreset: (name: string) => void;
@@ -66,6 +68,11 @@ export function BandsTab({
   const [savingPreset, setSavingPreset] = useState(false);
   const [customPresetName, setCustomPresetName] = useState('');
   const [selectedPresetIdx, setSelectedPresetIdx] = useState(0);
+  const [moreBands, setMoreBands] = useState(false);
+  // A ticked band stays visible, or it would be locked without being seen
+  const bands4g = boot.bands_4g.filter((b) => moreBands || !b.extra || sel4g.includes(b.num));
+  const bands5g = boot.bands_5g.filter((b) => moreBands || !b.extra || sel5g.includes(b.num));
+  const lock = connection.lock;
 
   const connected = connection.connected;
   const caps = connection.capabilities;
@@ -123,6 +130,36 @@ export function BandsTab({
             >
               {t('Clear all')}
             </button>
+            <button
+              type="button"
+              aria-pressed={moreBands}
+              onClick={() => setMoreBands((v) => !v)}
+              title={t('Bands used in the Americas and East Asia')}
+              className="h-6 px-2.5 rounded-md bg-slate-900 hover:bg-slate-800 border border-white/10 text-[11px] text-slate-300 transition-colors cursor-pointer"
+            >
+              {moreBands ? t('Fewer bands') : t('More bands')}
+            </button>
+            {lock?.differs && lock.last && (
+              <button
+                type="button"
+                disabled={!connected || busy}
+                onClick={actions.restoreLastLock}
+                title={lock.last.label}
+                className="h-6 px-2.5 rounded-md bg-cyan-500/12 hover:bg-cyan-500/25 border border-cyan-500/40 disabled:opacity-35 text-[11px] text-cyan-200 flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <History className="w-3 h-3" strokeWidth={1.75} />
+                {t('Restore my last lock')}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!connected || busy || lock?.is_auto}
+              onClick={actions.resetBands}
+              className="h-6 px-2.5 rounded-md bg-slate-900 hover:bg-slate-800 border border-white/10 disabled:opacity-35 text-[11px] text-slate-200 flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <LockOpen className="w-3 h-3" strokeWidth={1.75} />
+              {t('Remove the lock')}
+            </button>
           </div>
         </div>
 
@@ -130,7 +167,7 @@ export function BandsTab({
         <div className="flex flex-col gap-1.5">
           <span className="rf-num text-[11px] font-semibold text-sky-400">{t('4G (LTE):')}</span>
           <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
-            {boot.bands_4g.map((b) => {
+            {bands4g.map((b) => {
               const active = sel4g.includes(b.num);
               return (
                 <button
@@ -159,7 +196,7 @@ export function BandsTab({
           <span className="rf-num text-[11px] font-semibold text-cyan-300">{t('5G (NR):')}</span>
           <div className="flex flex-wrap items-center gap-2">
             <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5 flex-1 min-w-[260px]">
-              {boot.bands_5g.map((b) => {
+              {bands5g.map((b) => {
                 const active = sel5g.includes(b.num);
                 return (
                   <button

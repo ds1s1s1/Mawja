@@ -11,6 +11,7 @@ import {
   Trash2,
   Waves,
 } from 'lucide-react';
+import { ConfirmButton } from './tabs/SharedPrimitives';
 import type { ConnectionState, LangCode, ProfileEntry, RouterModelConfig } from '../types';
 
 interface HeaderBarProps {
@@ -77,8 +78,9 @@ export function HeaderBar({
 
   const isConnected = connection.connected;
   const isConnecting = connection.status === 'connecting';
+  const isReconnecting = connection.status === 'reconnecting';
 
-  const statusColor = busy
+  const statusColor = busy || isReconnecting
     ? 'bg-amber-400'
     : isConnecting
       ? 'bg-sky-400'
@@ -86,7 +88,7 @@ export function HeaderBar({
         ? 'bg-emerald-400'
         : 'bg-rose-500';
 
-  const statusTextClass = busy
+  const statusTextClass = busy || isReconnecting
     ? 'text-amber-300'
     : isConnecting
       ? 'text-sky-300'
@@ -96,7 +98,9 @@ export function HeaderBar({
 
   const statusLabel = isConnecting
     ? t('Connecting...')
-    : connection.status === 'failed'
+    : isReconnecting
+      ? t('Reconnecting...')
+      : connection.status === 'failed'
       ? t('Connection failed')
       : isConnected
         ? t('Connected')
@@ -236,16 +240,15 @@ export function HeaderBar({
                 >
                   <Pencil className="w-3 h-3" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onDeleteProfile(activeProfile)}
+                <ConfirmButton
+                  onConfirm={() => onDeleteProfile(activeProfile)}
+                  confirmLabel={t('Delete this profile?')}
                   disabled={profileNames.length <= 1}
                   title={t('Delete')}
-                  aria-label={t('Delete')}
                   className="h-7 w-7 rounded-lg bg-slate-900 hover:bg-rose-500/15 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-35 disabled:cursor-not-allowed border border-[#1B2840] text-slate-400 flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                </ConfirmButton>
               </>
             )}
           </div>
@@ -278,7 +281,7 @@ export function HeaderBar({
           {/* Pulsing Live Status Dot */}
           <div className="flex items-center gap-2 h-7 px-2.5 rounded-lg bg-[#080D18] border border-[#1B2840]">
             <span className="relative flex h-2.5 w-2.5 items-center justify-center">
-              {(isConnected || isConnecting || busy) && (
+              {(isConnected || isConnecting || isReconnecting || busy) && (
                 <span className={`status-ring absolute inline-flex h-full w-full rounded-full ${statusColor}`} />
               )}
               <span className={`relative inline-flex h-2 w-2 rounded-full ${statusColor}`} />
@@ -356,14 +359,14 @@ export function HeaderBar({
         </div>
 
         <div className="flex items-center gap-1.5 ms-auto">
-          {isConnected ? (
+          {isConnected || isReconnecting ? (
             <button
               type="button"
               onClick={onDisconnect}
               className="h-8 px-3 rounded-lg bg-slate-900 hover:bg-rose-500/15 border border-[#1B2840] hover:border-rose-500/40 text-xs font-medium text-slate-200 hover:text-rose-200 flex items-center gap-1.5 transition-colors cursor-pointer active:scale-[0.98]"
             >
               <Power className="w-3.5 h-3.5" />
-              {t('Disconnect')}
+              {isReconnecting ? t('Stop trying') : t('Disconnect')}
             </button>
           ) : (
             <button

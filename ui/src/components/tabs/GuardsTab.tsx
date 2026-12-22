@@ -78,6 +78,18 @@ export function GuardsTab({
               onChange={(v) => actions.setWatchdog('guard_5g', v)}
               label={t('5G guard: wake 5G back up if it drops while gaming')}
             />
+            <SwitchRow
+              checked={watchdogs.net_guard ?? false}
+              onChange={(v) => actions.setWatchdog('net_guard', v)}
+              label={t('Internet guard: reconnect when the internet stops')}
+            />
+            <SwitchRow
+              checked={watchdogs.net_guard_reboot ?? false}
+              disabled={!watchdogs.net_guard}
+              onChange={(v) => actions.setWatchdog('net_guard_reboot', v)}
+              label={t('Restart the router if it stays down for 3 minutes')}
+              description={t('Once an hour at most')}
+            />
             <div className="pb-2">
               <SwitchRow
                 checked={watchdogs.ping_guard}
@@ -95,6 +107,8 @@ export function GuardsTab({
                   onChange={(e) => setPingLimit(Number(e.target.value))}
                   onMouseUp={() => actions.setWatchdog('ping_limit_ms', true, pingLimit)}
                   onTouchEnd={() => actions.setWatchdog('ping_limit_ms', true, pingLimit)}
+                  onKeyUp={() => actions.setWatchdog('ping_limit_ms', true, pingLimit)}
+                  aria-label={t('Threshold')}
                   className="mawja-slider flex-1"
                 />
                 <span className="rf-num text-xs font-semibold text-sky-300 w-14 text-end">{pingLimit} ms</span>
@@ -109,9 +123,7 @@ export function GuardsTab({
           </div>
           <span className="text-[11px] text-slate-400">{t('Target ping below (ms):')}</span>
           <input
-            type="number"
-            min={10}
-            max={500}
+            inputMode="numeric"
             value={targetPing}
             onChange={(e) => setTargetPing(e.target.value)}
             dir="ltr"
@@ -199,7 +211,7 @@ export function GuardsTab({
                       <td className="py-1 px-2 font-sans font-semibold text-slate-100 capitalize">{row.mode}</td>
                       <td className="py-1 px-2 text-emerald-300">{row.dl_mbps}M</td>
                       <td className="py-1 px-2 text-cyan-300">{row.ul_mbps}M</td>
-                      <td className="py-1 px-2 text-sky-300">{row.ping_ms}ms</td>
+                      <td className="py-1 px-2 text-sky-300">{row.ping_ms != null ? `${row.ping_ms}ms` : '--'}</td>
                       <td className="py-1 px-2 text-slate-200">{row.sinr_5g}</td>
                       <td className="py-1 px-2 text-end font-sans">
                         <button

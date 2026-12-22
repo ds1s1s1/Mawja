@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Gamepad2, Gauge, Globe2, HelpCircle, Layers, Radar, Shield } from 'lucide-react';
+import { ChartLine, Gamepad2, Gauge, Globe2, HelpCircle, Layers, Radar, Settings, Shield } from 'lucide-react';
 import type {
   AlignmentData,
   AntennaBenchRow,
@@ -8,13 +8,18 @@ import type {
   BootstrapData,
   ConnectionState,
   CustomPreset,
+  DesktopOption,
+  DesktopOptions,
+  DeviceRow,
   DnsBenchRow,
+  HistoryData,
   Ipv4Ipv6Result,
   MtuProbeResult,
   NatCgnatResult,
   NativeScanResult,
   OperatorRadarData,
   PingMatrixRow,
+  ScheduleItem,
   SignalData,
   SimStatusData,
   SmsMessage,
@@ -23,6 +28,7 @@ import type {
   TabKey,
   TaskStatus,
   TowerRow,
+  UpdateInfo,
   WatchdogsState,
   Wifi5GhzHealth,
 } from '../types';
@@ -30,8 +36,10 @@ import { BandsTab } from './tabs/BandsTab';
 import { GamingSimTab } from './tabs/GamingSimTab';
 import { GuardsTab } from './tabs/GuardsTab';
 import { HelpProTab } from './tabs/HelpProTab';
+import { MonitorTab } from './tabs/MonitorTab';
 import { NetworkLabTab } from './tabs/NetworkLabTab';
 import { RadarTab } from './tabs/RadarTab';
+import { SettingsTab } from './tabs/SettingsTab';
 import { SpeedTab } from './tabs/SpeedTab';
 
 export interface TabWorkspaceProps {
@@ -66,7 +74,32 @@ export interface TabWorkspaceProps {
   assistantText: string;
   assistantHasAction: boolean;
   telemetryEnabled: boolean;
+  schedule: ScheduleItem[];
+  desktop: DesktopOptions;
+  liveInterval: number;
+  update: UpdateInfo | null;
+  devices: { rows?: DeviceRow[]; error?: string } | null;
+  ussd: { code?: string; reply?: string; error?: string } | null;
   actions: {
+    resetBands: () => void;
+    restoreLastLock: () => void;
+    loadHistory: (hours: number) => Promise<HistoryData | null>;
+    exportHistory: () => void;
+    clearHistory: () => Promise<HistoryData | null>;
+    setQuota: (gigabytes: number, resetDay: number) => Promise<boolean>;
+    setDesktopOption: (name: DesktopOption, enabled: boolean) => void;
+    setLiveInterval: (seconds: number) => void;
+    saveSchedule: (items: Array<Partial<ScheduleItem>>) => void;
+    openMiniWindow: () => void;
+    openDataFolder: () => void;
+    exportBackup: () => void;
+    importBackup: () => void;
+    checkUpdate: () => void;
+    openRelease: () => void;
+    listDevices: () => void;
+    sendUssd: (code: string) => void;
+    deleteSms: (id: string) => void;
+    markSmsRead: (id: string) => void;
     applyCustomBands: (b4: number[], b5: number[], mode: string) => void;
     applyBandPreset: (mask: string, mode: string, nr?: number[], label?: string) => void;
     saveCustomPreset: (name: string, b4: number[], b5: number[], mode: string) => void;
@@ -121,7 +154,9 @@ const TABS: Array<{ key: TabKey; labelKey: string; icon: typeof Layers; shortcut
   { key: 'netlab', labelKey: 'Network & Wi-Fi', icon: Globe2, shortcut: '4' },
   { key: 'guards', labelKey: 'Guards & antenna', icon: Shield, shortcut: '5' },
   { key: 'gaming', labelKey: 'Gaming, SIM & SMS', icon: Gamepad2, shortcut: '6' },
-  { key: 'help', labelKey: 'Help', icon: HelpCircle, shortcut: '7' },
+  { key: 'monitor', labelKey: 'Monitor', icon: ChartLine, shortcut: '7' },
+  { key: 'settings', labelKey: 'Settings', icon: Settings, shortcut: '8' },
+  { key: 'help', labelKey: 'Help', icon: HelpCircle, shortcut: '9' },
 ];
 
 export function TabWorkspace(props: TabWorkspaceProps) {
@@ -160,6 +195,9 @@ export function TabWorkspace(props: TabWorkspaceProps) {
                 />
               )}
               <Icon className="relative z-10 w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+              {key === 'settings' && props.update?.newer && (
+                <span className="absolute top-1 end-1 w-1.5 h-1.5 rounded-full bg-emerald-400" title={t('Version {version} is out', { version: props.update.latest ?? '' })} />
+              )}
               <span className="relative z-10 truncate">{t(labelKey)}</span>
             </button>
           );
@@ -231,6 +269,7 @@ export function TabWorkspace(props: TabWorkspaceProps) {
                 ipv4Ipv6={props.ipv4Ipv6}
                 mtuProbe={props.mtuProbe}
                 wifiHealth={props.wifiHealth}
+                devices={props.devices}
                 actions={props.actions}
                 t={t}
               />
@@ -257,6 +296,23 @@ export function TabWorkspace(props: TabWorkspaceProps) {
                 fullconeEnabled={props.fullconeEnabled}
                 simStatus={props.simStatus}
                 smsMessages={props.smsMessages}
+                autoPin={watchdogs.auto_pin}
+                ussd={props.ussd}
+                actions={props.actions}
+                t={t}
+              />
+            )}
+            {activeTab === 'monitor' && <MonitorTab connection={props.connection} actions={props.actions} t={t} />}
+            {activeTab === 'settings' && (
+              <SettingsTab
+                boot={boot}
+                desktop={props.desktop}
+                schedule={props.schedule}
+                liveInterval={props.liveInterval}
+                update={props.update}
+                sel4g={sel4g}
+                sel5g={sel5g}
+                netMode={netMode}
                 actions={props.actions}
                 t={t}
               />

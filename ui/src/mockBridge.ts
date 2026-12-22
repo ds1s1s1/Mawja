@@ -4,7 +4,7 @@
  * speedometer, bufferbloat A/A+, ping matrix, alignment peak-hold, and honest firmware guards.
  */
 import type { PyWebViewApi } from './api';
-import type { BootstrapData, CustomPreset, LangCode, ProfileEntry, SignalData } from './types';
+import type { BootstrapData, CustomPreset, DesktopOptions, HistoryData, LangCode, ProfileEntry, ScheduleItem, SignalData } from './types';
 
 function emit(ev: string, payload: unknown) {
   window.__mawjaDispatch?.(ev, payload);
@@ -209,6 +209,70 @@ function makeSignal(tick = 0): SignalData {
     },
     rf_detail: '[EN-DC]  |  LTE: B3(20MHz)+B1(15MHz)  |  NR: n77(100MHz)+n40(80MHz)  |  RI:4 CQI:14 256QAM MCS:25',
     ping_ms: ping,
+    plmn: '42001',
+    cell: { enb: 164069, sector: 38, lte_mhz: 1850, nr_mhz: 3699.8, operator: 'STC' },
+  };
+}
+
+/** Invented readings with a daily rhythm, a gap and a few events, so every part of the Monitor tab shows. */
+function makeHistory(hours: number, quotaGb: number, quotaDay: number): HistoryData {
+  const to = Math.floor(Date.now() / 1000);
+  const step = Math.max(1, Math.floor((hours * 3600) / 240));
+  const from = to - hours * 3600;
+  const wave = (ts: number) => Math.sin(((ts % 86400) / 86400) * Math.PI * 2);
+  const rows = Array.from({ length: 240 }, (_, i) => from + i * step)
+    .filter((_, i) => i < 150 || i > 162)
+    .map((ts, i) => ({
+      t: ts,
+      rsrp4: Math.round((-87 + wave(ts) * 4 + Math.sin(i * 1.7) * 1.5) * 10) / 10,
+      rsrq4: -9,
+      sinr4: Math.round((15 + wave(ts) * 5 + Math.cos(i * 1.3)) * 10) / 10,
+      rsrp5: i > 60 && i < 75 ? null : Math.round((-80 + wave(ts) * 3 + Math.cos(i) * 1.2) * 10) / 10,
+      sinr5: i > 60 && i < 75 ? null : Math.round((21 + wave(ts) * 4 + Math.sin(i)) * 10) / 10,
+      ping: Math.round((28 - wave(ts) * 9 + Math.abs(Math.sin(i * 2.1)) * 6) * 10) / 10,
+      rx: Math.round(6e6 + Math.abs(Math.sin(i / 9)) * 2.4e7),
+      tx: Math.round(1e6 + Math.abs(Math.cos(i / 7)) * 4e6),
+    }));
+  const days = Array.from({ length: 16 }, (_, i) => ({
+    day: new Date((to - (15 - i) * 86400) * 1000).toISOString().slice(0, 10),
+    bytes: Math.round((18 + Math.abs(Math.sin(i * 1.1)) * 34) * 1e9),
+  }));
+  return {
+    hours,
+    profile: 'TP-Link NX600',
+    series: { from, to, step, rows },
+    by_hour: Array.from({ length: 24 }, (_, hour) => ({
+      hour,
+      ping: Math.round((30 + Math.sin(((hour - 14) / 24) * Math.PI * 2) * 14) * 10) / 10,
+      sinr4: Math.round(15 - Math.sin(((hour - 14) / 24) * Math.PI * 2) * 4),
+      n: 200,
+    })),
+    cells: [
+      { cell: '42001894', pci: '142', band: 'B3 + B1 + n77 + n40', share: 81.4, rsrp4: -86.2, sinr4: 17.1, rsrp5: -79.4, ping: 21.3, last: to },
+      { cell: '42001895', pci: '145', band: 'B1 + n78', share: 14.2, rsrp4: -92.8, sinr4: 11.5, rsrp5: -88.1, ping: 29.8, last: to - 9000 },
+      { cell: '42001640', pci: '88', band: 'B28', share: 4.4, rsrp4: -101.3, sinr4: 3.2, rsrp5: null, ping: 58.4, last: to - 40000 },
+    ],
+    events: [
+      { ts: to - 1800, kind: 'nr_back', detail: '', seconds: null },
+      { ts: to - 2600, kind: 'nr_lost', detail: '', seconds: null },
+      { ts: to - 9000, kind: 'cell', detail: 'PCI 145 → 142', seconds: null },
+      { ts: to - 21000, kind: 'outage', detail: '', seconds: 74 },
+      { ts: to - 30000, kind: 'guard', detail: 'B3 + n77', seconds: null },
+      { ts: to - 41000, kind: 'band', detail: 'B28 → B3 + B1 + n77 + n40', seconds: null },
+    ],
+    speedtests: [
+      { ts: to - 4000, dl: 349.1, ul: 49.2, ping: 19.2, jitter: 1.8, loaded: 28.6, band: 'B3 + B1 + n77 + n40', provider: 'Cloudflare' },
+      { ts: to - 52000, dl: 212.7, ul: 38.4, ping: 27.9, jitter: 4.1, loaded: 71.2, band: 'B1 + n78', provider: 'Cloudflare' },
+    ],
+    usage: {
+      today: days[15].bytes,
+      month: days.reduce((sum, d) => sum + d.bytes, 0),
+      days,
+      since: days[0].day,
+      length: 31,
+      quota_gb: quotaGb,
+      quota_day: quotaDay,
+    },
   };
 }
 
@@ -232,6 +296,19 @@ export function installDevMockBridge(): PyWebViewApi {
   let activeEngine: 'tplink' | 'huawei' | 'zte' = 'tplink';
   let isConnected = true;
   let currentIp = '192.168.1.1';
+  let liveInterval = 5;
+  let quota = { gb: 800, day: 1 };
+  let schedule: ScheduleItem[] = [
+    { id: 'a1', time: '04:30', days: [0, 1, 2, 3, 4, 5, 6], action: 'reboot', enabled: true, label: '', lte_hex: 'AUTO', mode: '00', nr_bands: [] },
+    { id: 'a2', time: '20:00', days: [3, 4], action: 'preset', enabled: true, label: 'B3 + n78', lte_hex: '4', mode: '00', nr_bands: [78] },
+  ];
+  let desktop: DesktopOptions = {
+    notify: true, tray: true, close_to_tray: false, start_with_windows: false, auto_connect: false, check_updates: true,
+  };
+  const demoLock = {
+    label: 'B3 + n77', is_auto: false, armed: true, differs: true,
+    last: { lte_hex: '4', mode: '00', nr_bands: [78], label: 'B3 + n78' },
+  };
 
   const logPush = (text: string) => {
     logSeq += 1;
@@ -273,6 +350,8 @@ export function installDevMockBridge(): PyWebViewApi {
             antenna_modes: ['auto', 'internal', 'external'],
             sms_send: true,
             neighbors: true,
+            ussd: true,
+            band_guard: true,
           }
         : {
             cell_lock: true,
@@ -285,8 +364,10 @@ export function installDevMockBridge(): PyWebViewApi {
             native_band_scan: false,
             ca_test: false,
             antenna_modes: ['auto', 'internal', 'external', 'mix'],
-            sms_send: false,
+            sms_send: true,
             neighbors: false,
+            band_guard: true,
+            cell_lock_warning: 'On some ZTE firmware a cell lock can only be removed with a factory reset.',
           };
 
   const seedInitial = () => {
@@ -414,8 +495,8 @@ export function installDevMockBridge(): PyWebViewApi {
     });
     emit('sms_list', {
       messages: [
-        { phone: '900', date: '2026-12-07 06:42:10', content: 'Your 5G Home Unlimited plan is active. Next renewal: 2027-01-05.' },
-        { phone: 'STC-Care', date: '2026-12-05 18:15:02', content: 'Scheduled tower maintenance completed in your area.' },
+        { id: '2', unread: true, phone: '900', date: '2026-12-07 06:42:10', content: 'Your 5G Home Unlimited plan is active. Next renewal: 2027-01-05.' },
+        { id: '1', unread: false, phone: 'STC-Care', date: '2026-12-05 18:15:02', content: 'Scheduled tower maintenance completed in your area.' },
       ],
     });
     // Seed 24-point sparkline history
@@ -430,7 +511,7 @@ export function installDevMockBridge(): PyWebViewApi {
     async get_bootstrap() {
       const boot: BootstrapData = {
         app_name: 'Mawja',
-        version: '6.2.0',
+        version: '7.0.0',
         repo_url: 'https://github.com/ds1s1s1/ds1-router-lock',
         issues_url: 'https://github.com/ds1s1s1/ds1-router-lock/issues/new',
         language: lang,
@@ -462,6 +543,8 @@ export function installDevMockBridge(): PyWebViewApi {
           { label: 'B41', num: 41, freq_mhz: '2500', tier: 'high' },
           { label: 'B7', num: 7, freq_mhz: '2600', tier: 'high' },
           { label: 'B38', num: 38, freq_mhz: '2600', tier: 'high' },
+          { label: 'B66', num: 66, freq_mhz: '1700', tier: 'mid', extra: true },
+          { label: 'B71', num: 71, freq_mhz: '600', tier: 'low', extra: true },
         ],
         bands_5g: [
           { label: 'n28', num: 28, freq_mhz: '700', tier: 'low' },
@@ -511,7 +594,12 @@ export function installDevMockBridge(): PyWebViewApi {
           ip: '192.168.1.1',
           device_info: { model_name: 'Archer NX200 v2.0', hardware_version: 'v2.0', software_version: '1.3.0 3.0.0 v60e0.0' },
           capabilities: capsFor(activeEngine),
+          lock: demoLock,
         },
+        live_intervals: [0, 2, 5, 10, 30, 60],
+        live_interval: liveInterval,
+        schedule,
+        desktop,
         signal: makeSignal(24),
         task: { busy: false, label: '', progress: null },
         watchdogs: {
@@ -528,7 +616,7 @@ export function installDevMockBridge(): PyWebViewApi {
           alignment_sound: true,
         },
         logs: [
-          { id: 1, ts: '07:19:01', text: 'Ready (6.2.0). Connected to TP-Link Archer NX600 (5G) [DEV MOCK].' },
+          { id: 1, ts: '07:19:01', text: 'Ready (7.0.0). Connected to TP-Link Archer NX600 (5G) [DEV MOCK].' },
           { id: 2, ts: '07:19:02', text: '[TP-Link] Authenticated via TPLinkEXClient (user=user, session reused).' },
           { id: 3, ts: '07:19:03', text: 'EN-DC active: LTE B3(20MHz)+B1(15MHz) + NR n77(100MHz)+n40(80MHz).' },
         ],
@@ -586,7 +674,7 @@ export function installDevMockBridge(): PyWebViewApi {
       return { ok: true, data: { sent: false, reason: 'endpoint_not_configured', fingerprint: 'a4c91f02e81b7304' }, error: null };
     },
     async copy_diagnostic_report() {
-      return { ok: true, data: { report: '=== Mawja 6.2.0 diagnostic report ===\nCell: (hidden)\nModel: NX600\n', copied: true }, error: null };
+      return { ok: true, data: { report: '=== Mawja 7.0.0 diagnostic report ===\nCell: (hidden)\nModel: NX600\n', copied: true }, error: null };
     },
     async open_external_url() {
       return { ok: true, data: { opened: true }, error: null };
@@ -601,7 +689,7 @@ export function installDevMockBridge(): PyWebViewApi {
       const device_info = activeEngine === 'tplink'
         ? { model_name: 'Archer NX200 v2.0', hardware_version: 'v2.0', software_version: '1.3.0 3.0.0 v60e0.0' }
         : undefined;
-      emit('connection', { connected: true, status: 'connected', engine: activeEngine, model, ip: currentIp, device_info, capabilities: capsFor(activeEngine) });
+      emit('connection', { connected: true, status: 'connected', engine: activeEngine, model, ip: currentIp, device_info, capabilities: capsFor(activeEngine), lock: demoLock });
       emit('signal', makeSignal(25));
       logPush(`Connected to ${model} (${currentIp}) [DEV MOCK].`);
       return { ok: true, data: { connecting: true }, error: null };
@@ -865,6 +953,81 @@ export function installDevMockBridge(): PyWebViewApi {
     },
     async execute_advisor_autofix() {
       emit('toast', { message: 'Suggested fix applied.', level: 'success' });
+      return { ok: true, data: { started: true }, error: null };
+    },
+    async cancel_task() {
+      emit('task_status', { busy: false, label: '', progress: null });
+      return { ok: true, data: { stopping: true }, error: null };
+    },
+    async reset_bands() {
+      return api.apply_band_preset('AUTO');
+    },
+    async restore_last_lock() {
+      return api.apply_band_preset('4');
+    },
+    async set_live_interval(seconds) {
+      liveInterval = seconds;
+      return { ok: true, data: { live_interval: seconds }, error: null };
+    },
+    async get_history(hours) {
+      return { ok: true, data: makeHistory(hours, quota.gb, quota.day), error: null };
+    },
+    async export_history() {
+      return { ok: true, data: { saved: true, rows: 240, path: 'C:\\Users\\demo\\mawja.csv' }, error: null };
+    },
+    async clear_history() {
+      return api.get_history(24);
+    },
+    async set_quota(gb, day) {
+      quota = { gb, day };
+      return { ok: true, data: makeHistory(24, gb, day).usage, error: null };
+    },
+    async save_schedule(items) {
+      schedule = items.map((s, i) => ({ id: `s${i}`, label: '', lte_hex: 'AUTO', mode: '00', nr_bands: [], ...s }) as ScheduleItem);
+      return { ok: true, data: { schedule }, error: null };
+    },
+    async set_desktop_option(name, enabled) {
+      desktop = { ...desktop, [name]: enabled };
+      return { ok: true, data: desktop, error: null };
+    },
+    async list_devices() {
+      emit('devices', {
+        rows: [
+          { name: 'Gaming-PC', ip: '192.168.1.104', mac: 'D8:3A:00:00:4F:09', link: 'lan' },
+          { name: 'Living room TV', ip: '192.168.1.110', mac: '00:11:22:33:44:55', link: 'wifi', band: '5 GHz' },
+          { name: '', ip: '192.168.1.117', mac: '66:77:88:99:AA:BB', link: 'wifi', band: '2.4 GHz' },
+        ],
+      });
+      return { ok: true, data: { started: true }, error: null };
+    },
+    async send_ussd(code) {
+      emit('ussd', { code, reply: 'Your balance is 25.00 SAR.' });
+      return { ok: true, data: { started: true }, error: null };
+    },
+    async delete_sms() {
+      emit('sms_list', { messages: [] });
+      return { ok: true, data: { started: true }, error: null };
+    },
+    async mark_sms_read() {
+      return { ok: true, data: { started: true }, error: null };
+    },
+    async open_cell_map() {
+      return { ok: true, data: { opened: true }, error: null };
+    },
+    async open_mini_window() {
+      return { ok: true, data: { open: true }, error: null };
+    },
+    async open_data_folder() {
+      return { ok: true, data: { opened: true }, error: null };
+    },
+    async export_backup() {
+      return { ok: true, data: { saved: true, path: 'C:\\Users\\demo\\mawja-backup.json' }, error: null };
+    },
+    async import_backup() {
+      return { ok: true, data: { loaded: true }, error: null };
+    },
+    async check_update() {
+      emit('update', { latest: '7.0.0', newer: false, url: '' });
       return { ok: true, data: { started: true }, error: null };
     },
   };

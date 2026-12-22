@@ -13,6 +13,8 @@ import type {
   BootstrapData,
   ConnectionState,
   CustomPreset,
+  DesktopOptions,
+  DeviceRow,
   DnsBenchRow,
   HistorySample,
   Ipv4Ipv6Result,
@@ -25,6 +27,7 @@ import type {
   OperatorRadarData,
   PingMatrixRow,
   ProfileEntry,
+  ScheduleItem,
   SignalData,
   SimStatusData,
   SmsMessage,
@@ -34,13 +37,14 @@ import type {
   TaskStatus,
   ToastItem,
   TowerRow,
+  UpdateInfo,
   WatchdogsState,
   Wifi5GhzHealth,
 } from './types';
 
 const MAX_LOG_LINES = 500;
 const MAX_HISTORY_SAMPLES = 60;
-const TAB_ORDER: TabKey[] = ['bands', 'sector', 'speed', 'netlab', 'guards', 'gaming', 'help'];
+const TAB_ORDER: TabKey[] = ['bands', 'sector', 'speed', 'netlab', 'guards', 'gaming', 'monitor', 'settings', 'help'];
 
 export function App() {
   const [boot, setBoot] = useState<BootstrapData | null>(null);
@@ -122,6 +126,12 @@ export function App() {
   const [assistantText, setAssistantText] = useState('');
   const [assistantHasAction, setAssistantHasAction] = useState(false);
   const [telemetryEnabled, setTelemetryEnabled] = useState(false);
+  const [schedule, setSchedule] = useState<ScheduleItem[]>([]);
+  const [desktop, setDesktop] = useState<DesktopOptions | null>(null);
+  const [liveInterval, setLiveInterval] = useState(5);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [devices, setDevices] = useState<{ rows?: DeviceRow[]; error?: string } | null>(null);
+  const [ussd, setUssd] = useState<{ code?: string; reply?: string; error?: string } | null>(null);
 
   const pushToast = useCallback((message: string, level: ToastItem['level'] = 'info') => {
     toastSeq.current += 1;
@@ -158,7 +168,7 @@ export function App() {
     document.title = lang === 'ar' ? `موجة — Mawja ${boot?.version ?? ''}`.trim() : `Mawja ${boot?.version ?? ''}`.trim();
   }, [lang, boot?.version]);
 
-  // Global keyboard shortcuts: Ctrl+R (refresh), Ctrl+1..6 (tabs), Ctrl+L (log drawer)
+  // Global keyboard shortcuts: Ctrl+R (refresh), Ctrl+1..9 (tabs), Ctrl+L (log drawer)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.metaKey) return;
@@ -171,7 +181,7 @@ export function App() {
       } else if (key === 'l') {
         e.preventDefault();
         setLogOpen((v) => !v);
-      } else if (key >= '1' && key <= '7') {
+      } else if (key >= '1' && key <= '9') {
         const idx = Number(key) - 1;
         if (TAB_ORDER[idx]) {
           e.preventDefault();
@@ -199,6 +209,12 @@ export function App() {
           const st = payload as ConnectionState;
           setConnection(st);
           if (st.connected && st.ip) setIp(st.ip);
+          if (!st.connected) {
+            setDevices(null);
+            setUssd(null);
+            setSmsMessages([]);
+            setSimStatus(null);
+          }
           break;
         }
         case 'signal': {
@@ -272,7 +288,8 @@ export function App() {
         }
         case 'speed': {
           const sp = payload as SpeedData;
-          setSpeed(sp);
+          // Upload and result events only carry what changed
+          setSpeed((prev) => (prev && !prev.done ? { ...prev, phase: undefined, ...sp } : sp));
           if (typeof sp.idle_ping === 'number') {
             lastPingRef.current = sp.idle_ping;
           }
@@ -297,10 +314,20 @@ export function App() {
           setSimStatus(payload as SimStatusData);
           break;
         case 'sms_list': {
-          const d = payload as { messages: SmsMessage[] };
-          setSmsMessages(d.messages || []);
+          const d = payload as { messages?: SmsMessage[]; error?: string };
+          if (d.messages) setSmsMessages(d.messages);
+          else if (d.error) pushToast(d.error, 'error');
           break;
         }
+        case 'devices':
+          setDevices(payload as { rows?: DeviceRow[]; error?: string });
+          break;
+        case 'ussd':
+          setUssd(payload as { code?: string; reply?: string; error?: string });
+          break;
+        case 'update':
+          setUpdate(payload as UpdateInfo);
+          break;
         case 'assistant': {
           const d = payload as { text: string; has_action: boolean };
           setAssistantText(d.text || '');
@@ -314,22 +341,8 @@ export function App() {
     };
   }, [appendHistoryFromSignal, pushToast]);
 
-  // Bootstrap from pywebview (or dev-only mock harness)
-  useEffect(() => {
-    let active = true;
-    waitForPyWebView().then(async ({ api, demo }) => {
-      if (!active) return;
-      if (!api) {
-        setBridgeMissing(true);
-        return;
-      }
-      setDemoMode(demo);
-      const res = await api.get_bootstrap();
-      if (!active || !res.ok || !res.data) {
-        setBridgeMissing(true);
-        return;
-      }
-      const d = res.data;
+  const applyBootstrap = useCallback(
+    (d: BootstrapData) => {
       setBoot(d);
       setLang(d.language);
       setProfiles(d.profiles);
@@ -350,11 +363,35 @@ export function App() {
       setLogs(d.logs || []);
       setTelemetryEnabled(Boolean(d.settings?.telemetry_enabled));
       setProSshEnabled(Boolean(d.settings?.pro_ssh_enabled));
+      setSchedule(d.schedule);
+      setDesktop(d.desktop);
+      setLiveInterval(d.live_interval);
+    },
+    [appendHistoryFromSignal],
+  );
+
+  // Bootstrap from pywebview (or dev-only mock harness)
+  useEffect(() => {
+    let active = true;
+    waitForPyWebView().then(async ({ api, demo }) => {
+      if (!active) return;
+      if (!api) {
+        setBridgeMissing(true);
+        return;
+      }
+      setDemoMode(demo);
+      const res = await api.get_bootstrap();
+      if (!active || !res.ok || !res.data) {
+        setBridgeMissing(true);
+        return;
+      }
+      applyBootstrap(res.data);
+      if (res.data.desktop.check_updates) void api.check_update();
     });
     return () => {
       active = false;
     };
-  }, [appendHistoryFromSignal]);
+  }, [applyBootstrap]);
 
   const t = useMemo(
     () => createTranslator(lang, boot?.translations ?? { en: {}, ar: {}, es: {} }),
@@ -379,6 +416,11 @@ export function App() {
       }
     },
     [pushToast],
+  );
+
+  const loadHistory = useCallback(
+    async (hours: number) => (await callApi((api) => api.get_history(hours)))?.data ?? null,
+    [callApi],
   );
 
   const handleSelectProfile = (name: string) => {
@@ -422,7 +464,7 @@ export function App() {
     );
   }
 
-  if (!boot) {
+  if (!boot || !desktop) {
     return (
       <div className="h-full flex items-center justify-center bg-[#060A12]">
         <div className="flex items-center gap-2.5 text-slate-400 text-xs">
@@ -503,6 +545,8 @@ export function App() {
             signal={signal}
             history={history}
             task={task}
+            onStop={() => void callApi((api) => api.cancel_task())}
+            onOpenMap={() => void callApi((api) => api.open_cell_map())}
             onRefresh={() => void callApi((api) => api.refresh_signal())}
             onReconnect={() => void callApi((api) => api.reattach_wan())}
             t={t}
@@ -540,7 +584,56 @@ export function App() {
             assistantText={assistantText}
             assistantHasAction={assistantHasAction}
             telemetryEnabled={telemetryEnabled}
+            schedule={schedule}
+            desktop={desktop}
+            liveInterval={liveInterval}
+            update={update}
+            devices={devices}
+            ussd={ussd}
             actions={{
+              resetBands: () => void callApi((api) => api.reset_bands()),
+              restoreLastLock: () => void callApi((api) => api.restore_last_lock()),
+              loadHistory,
+              exportHistory: async () => {
+                const res = await callApi((api) => api.export_history());
+                if (res?.data?.saved) pushToast(t('Saved to {path}', { path: res.data.path ?? '' }), 'success');
+              },
+              clearHistory: async () => (await callApi((api) => api.clear_history()))?.data ?? null,
+              setQuota: async (gb, day) => Boolean((await callApi((api) => api.set_quota(gb, day)))?.ok),
+              setDesktopOption: async (name, on) => {
+                const res = await callApi((api) => api.set_desktop_option(name, on));
+                if (res?.data) setDesktop(res.data);
+              },
+              setLiveInterval: async (seconds) => {
+                const res = await callApi((api) => api.set_live_interval(seconds));
+                if (res?.data) setLiveInterval(res.data.live_interval);
+              },
+              saveSchedule: async (items) => {
+                const res = await callApi((api) => api.save_schedule(items));
+                if (res?.data) setSchedule(res.data.schedule);
+              },
+              openMiniWindow: () => void callApi((api) => api.open_mini_window()),
+              openDataFolder: () => void callApi((api) => api.open_data_folder()),
+              exportBackup: async () => {
+                const res = await callApi((api) => api.export_backup());
+                if (res?.data?.saved) pushToast(t('Saved to {path}', { path: res.data.path ?? '' }), 'success');
+              },
+              importBackup: async () => {
+                const res = await callApi((api) => api.import_backup());
+                if (!res?.data?.loaded) return;
+                const fresh = await callApi((api) => api.get_bootstrap());
+                if (fresh?.data) applyBootstrap(fresh.data);
+                pushToast(t('Backup restored'), 'success');
+              },
+              checkUpdate: () => void callApi((api) => api.check_update()),
+              openRelease: () => void callApi((api) => api.open_external_url(update?.url ?? boot.repo_url)),
+              listDevices: () => void callApi((api) => api.list_devices()),
+              sendUssd: (code) => {
+                setUssd(null);
+                void callApi((api) => api.send_ussd(code));
+              },
+              deleteSms: (id) => void callApi((api) => api.delete_sms(id)),
+              markSmsRead: (id) => void callApi((api) => api.mark_sms_read(id)),
               applyCustomBands: (b4, b5, m) => void callApi((api) => api.apply_custom_bands(b4, b5, m)),
               applyBandPreset: (mask, m, nr, lbl) => void callApi((api) => api.apply_band_preset(mask, m, nr, lbl)),
               saveCustomPreset: async (name, b4, b5, m) => {

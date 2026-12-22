@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import { AlertTriangle, Check, Globe2, Network, RefreshCw, Router, Wifi } from 'lucide-react';
+import { AlertTriangle, Check, Globe2, Network, RefreshCw, Router, Smartphone, Wifi } from 'lucide-react';
 import type {
   ConnectionState,
+  DeviceRow,
   DnsBenchRow,
   Ipv4Ipv6Result,
   MtuProbeResult,
   TaskStatus,
   Wifi5GhzHealth,
 } from '../../types';
-import { SwitchRow } from './SharedPrimitives';
+import { BTN_GHOST, SwitchRow } from './SharedPrimitives';
 
 interface NetworkLabTabProps {
   connection: ConnectionState;
@@ -17,7 +18,9 @@ interface NetworkLabTabProps {
   ipv4Ipv6: Ipv4Ipv6Result | null;
   mtuProbe: MtuProbeResult | null;
   wifiHealth: Wifi5GhzHealth | null;
+  devices: { rows?: DeviceRow[]; error?: string } | null;
   actions: {
+    listDevices: () => void;
     runDnsBenchmark: () => void;
     applyWindowsDns: (dns1: string | null, dns2: string | null) => void;
     runIpv4VsIpv6: () => void;
@@ -35,6 +38,7 @@ export function NetworkLabTab({
   ipv4Ipv6,
   mtuProbe,
   wifiHealth,
+  devices,
   actions,
   t,
 }: NetworkLabTabProps) {
@@ -322,6 +326,41 @@ export function NetworkLabTab({
             {t('Apply')}
           </button>
         </div>
+      </div>
+
+      {/* Everything connected to the router */}
+      <div className="lg:col-span-12 instrument-well rounded-xl p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
+            <Smartphone className="w-3.5 h-3.5 text-cyan-400" strokeWidth={1.75} />
+            {t('Connected devices')}
+            {devices?.rows && <span className="rf-num text-slate-400">{devices.rows.length}</span>}
+          </h2>
+          <button type="button" disabled={!connected} onClick={actions.listDevices} className={BTN_GHOST}>
+            <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
+            {devices ? t('Refresh') : t('Show devices')}
+          </button>
+        </div>
+        {devices?.error && <p className="text-[11px] text-rose-300">{devices.error}</p>}
+        {devices?.rows?.length === 0 && <p className="text-[11px] text-slate-500">{t('The router did not list any device.')}</p>}
+        {devices?.rows && devices.rows.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+            {devices.rows.map((d) => (
+              <div key={d.mac || d.ip} className="rounded-lg bg-[#090C11] border border-white/10 px-2.5 py-1.5 text-[11px] flex items-center gap-2 min-w-0">
+                {d.link === 'lan' ? (
+                  <Network className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.75} aria-label="LAN" />
+                ) : (
+                  <Wifi className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.75} aria-label="Wi-Fi" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="text-slate-100 truncate"><bdi>{d.name || t('Unnamed device')}</bdi></div>
+                  <div className="rf-num text-[10px] text-slate-500 truncate text-start">{`${d.ip}  ${d.mac}`}</div>
+                </div>
+                {d.band && <span className="rf-num text-[10px] text-slate-400 shrink-0">{d.band}</span>}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

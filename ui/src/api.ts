@@ -1,4 +1,14 @@
-import type { ApiResult, BootstrapData, CustomPreset, NeighborCell, PingMatrixRow } from './types';
+import type {
+  ApiResult,
+  BootstrapData,
+  CustomPreset,
+  DesktopOptions,
+  HistoryData,
+  NeighborCell,
+  PingMatrixRow,
+  ScheduleItem,
+  UsageData,
+} from './types';
 
 export interface PyWebViewApi {
   get_bootstrap(): Promise<ApiResult<BootstrapData>>;
@@ -55,6 +65,26 @@ export interface PyWebViewApi {
   send_sms(phone: string, body: string): Promise<ApiResult<{ started: boolean }>>;
   run_smart_assistant(mode_type: string): Promise<ApiResult<{ started: boolean }>>;
   execute_advisor_autofix(): Promise<ApiResult<{ started: boolean }>>;
+  cancel_task(): Promise<ApiResult<{ stopping: boolean }>>;
+  reset_bands(): Promise<ApiResult<{ started: boolean }>>;
+  restore_last_lock(): Promise<ApiResult<{ started: boolean }>>;
+  set_live_interval(seconds: number): Promise<ApiResult<{ live_interval: number }>>;
+  get_history(hours: number): Promise<ApiResult<HistoryData>>;
+  export_history(): Promise<ApiResult<{ saved: boolean; rows?: number; path?: string }>>;
+  clear_history(): Promise<ApiResult<HistoryData>>;
+  set_quota(gigabytes: number, reset_day: number): Promise<ApiResult<UsageData>>;
+  save_schedule(items: Array<Partial<ScheduleItem>>): Promise<ApiResult<{ schedule: ScheduleItem[] }>>;
+  set_desktop_option(name: string, enabled: boolean): Promise<ApiResult<DesktopOptions>>;
+  list_devices(): Promise<ApiResult<{ started: boolean }>>;
+  send_ussd(code: string): Promise<ApiResult<{ started: boolean }>>;
+  delete_sms(id: string): Promise<ApiResult<{ started: boolean }>>;
+  mark_sms_read(id: string): Promise<ApiResult<{ started: boolean }>>;
+  open_cell_map(): Promise<ApiResult<{ opened: boolean }>>;
+  open_mini_window(): Promise<ApiResult<{ open: boolean }>>;
+  open_data_folder(): Promise<ApiResult<{ opened: boolean }>>;
+  export_backup(): Promise<ApiResult<{ saved: boolean; path?: string }>>;
+  import_backup(): Promise<ApiResult<{ loaded: boolean }>>;
+  check_update(): Promise<ApiResult<{ started: boolean }>>;
 }
 
 declare global {

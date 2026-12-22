@@ -24,7 +24,8 @@ from . import __version__
 from .cells import describe_cell
 from .constants import (
     ANTENNA_MODES, APP_NAME, BAND_PRESET_NR_BANDS, BAND_PRESETS, COLOR_DANGER, COLOR_SUCCESS,
-    COLOR_TEXT_MUTED, COLOR_WARN, DNS_PRESETS, INDIVIDUAL_4G_BANDS, INDIVIDUAL_5G_BANDS,
+    COLOR_TEXT_MUTED, COLOR_WARN, DNS_PRESETS, EXTRA_4G_BANDS, EXTRA_5G_BANDS,
+    INDIVIDUAL_4G_BANDS, INDIVIDUAL_5G_BANDS,
     ISSUES_URL, NETWORK_MODES, PING_SERVERS, RADAR_SCAN_BANDS, REPO_URL, ROUTER_MODELS,
 )
 from .extras import ExtrasMixin
@@ -73,6 +74,10 @@ LTE_BAND_META = {
     41: ('2500', 'high'),
     7: ('2600', 'high'),
     38: ('2600', 'high'),
+    71: ('600', 'low'), 12: ('700', 'low'), 13: ('700', 'low'), 17: ('700', 'low'), 18: ('850', 'low'),
+    19: ('850', 'low'), 26: ('850', 'low'), 32: ('1500', 'mid'), 2: ('1900', 'mid'), 25: ('1900', 'mid'),
+    39: ('1900', 'mid'), 4: ('1700', 'mid'), 66: ('1700', 'mid'), 34: ('2000', 'mid'), 42: ('3500', 'high'),
+    43: ('3700', 'high'),
 }
 
 NR_BAND_META = {
@@ -84,6 +89,9 @@ NR_BAND_META = {
     38: ('2600', 'high'),
     77: ('3500', '5g'),
     78: ('3500', '5g'),
+    71: ('600', 'low'), 12: ('700', 'low'), 20: ('800', 'low'), 5: ('850', 'low'), 8: ('900', 'low'),
+    75: ('1500', 'mid'), 66: ('1700', 'mid'), 2: ('1900', 'mid'), 25: ('1900', 'mid'), 7: ('2600', 'high'),
+    79: ('4700', '5g'),
 }
 
 GAMING_PING_MATRIX = (
@@ -94,6 +102,12 @@ GAMING_PING_MATRIX = (
     ('Valve Frankfurt (EU)', '155.133.226.71', 'EU'),
     ('Cloudflare Secondary', '1.0.0.1', 'Global'),
 )
+
+
+def _band_items(prefix, common, extra, meta):
+    common = set(common)
+    return [{'label': f'{prefix}{n}', 'num': n, 'freq_mhz': meta[n][0], 'tier': meta[n][1], 'extra': n not in common}
+            for n in sorted({*common, *extra}, key=lambda n: (int(meta[n][0]), n))]
 
 
 def _is_windows_admin():
@@ -701,7 +715,6 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 'ca_test': True,
                 'antenna_modes': ['internal', 'external'],
                 'sms_send': True,
-                'sms_delete': True,
                 'neighbors': False,
                 'fullcone_nat': True,
                 'wifi_5ghz': True,
@@ -789,32 +802,8 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 for b, m, d in BAND_PRESETS
             ],
             'custom_presets': [dict(p) for p in self._custom_presets],
-            'bands_4g': [
-                {
-                    'label': f'B{num}',
-                    'full_label': lbl,
-                    'num': num,
-                    'freq_mhz': LTE_BAND_META.get(num, ('', 'mid'))[0],
-                    'tier': LTE_BAND_META.get(num, ('', 'mid'))[1],
-                }
-                for lbl, num in sorted(
-                    INDIVIDUAL_4G_BANDS.items(),
-                    key=lambda kv: int(LTE_BAND_META.get(kv[1], ('9999', 'mid'))[0] or 9999),
-                )
-            ],
-            'bands_5g': [
-                {
-                    'label': f'n{num}',
-                    'full_label': lbl,
-                    'num': num,
-                    'freq_mhz': NR_BAND_META.get(num, ('', '5g'))[0],
-                    'tier': NR_BAND_META.get(num, ('', '5g'))[1],
-                }
-                for lbl, num in sorted(
-                    INDIVIDUAL_5G_BANDS.items(),
-                    key=lambda kv: int(NR_BAND_META.get(kv[1], ('9999', '5g'))[0] or 9999),
-                )
-            ],
+            'bands_4g': _band_items('B', INDIVIDUAL_4G_BANDS.values(), EXTRA_4G_BANDS, LTE_BAND_META),
+            'bands_5g': _band_items('n', INDIVIDUAL_5G_BANDS.values(), EXTRA_5G_BANDS, NR_BAND_META),
             'network_modes': [{'code': code, 'desc': desc} for code, desc in NETWORK_MODES],
             'antenna_modes': [{'name': name, 'key': key, 'desc': desc} for name, key, desc in ANTENNA_MODES],
             'dns_presets': [{'dns1': d1, 'dns2': d2, 'desc': desc} for d1, d2, desc in DNS_PRESETS],

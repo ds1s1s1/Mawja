@@ -10,6 +10,7 @@ from unittest import mock
 
 from ds1_router_lock import bridge, cli, monitoring, storage
 from ds1_router_lock.extras import version_tuple
+from ds1_router_lock.i18n import tr
 
 
 class FakeTPLink:
@@ -350,7 +351,7 @@ class FlowTests(unittest.TestCase):
             self.router.total = total
             api._last_sample_ts = 0
             api._live_tick()
-        warnings = [t['message'] for t in self.got('toast') if 'data plan' in t['message']]
+        warnings = [t for t in self.got('toast') if t['message'].startswith(tr('You used {percent}% of your data plan ({used} GB).').split('{')[0])]
         self.assertEqual(len(warnings), 2)
 
     def test_update_check_compares_numbers_not_text(self):

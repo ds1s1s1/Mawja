@@ -39,7 +39,8 @@ export interface CustomPreset {
 
 export interface BandItem {
   label: string;
-  full_label?: string;
+  /** Rare outside the Americas and East Asia, shown behind "More bands". */
+  extra?: boolean;
   num: number;
   freq_mhz: string;
   tier: 'low' | 'mid' | 'high' | '5g';
@@ -99,7 +100,7 @@ export interface AntennaBenchRow {
   mode: string;
   dl_mbps: number;
   ul_mbps: number;
-  ping_ms: number;
+  ping_ms: number | null;
   rsrp_5g: string;
   sinr_5g: string;
   score: number;
@@ -200,6 +201,24 @@ export interface Capabilities {
   iqos_check?: boolean;
   ssh_pro_health?: boolean;
   band_guard?: boolean;
+  ussd?: boolean;
+  cell_lock_warning?: string;
+}
+
+export interface SavedLock {
+  lte_hex: string;
+  mode: string;
+  nr_bands: number[];
+  label: string;
+}
+
+export interface LockState {
+  label: string;
+  is_auto: boolean;
+  armed: boolean;
+  last: SavedLock | null;
+  /** The saved lock is not what the router is using now. */
+  differs: boolean;
 }
 
 export interface DeviceInfo {
@@ -212,12 +231,13 @@ export interface DeviceInfo {
 
 export interface ConnectionState {
   connected: boolean;
-  status: 'disconnected' | 'connecting' | 'connected' | 'failed';
+  status: 'disconnected' | 'connecting' | 'connected' | 'failed' | 'reconnecting';
   engine: 'tplink' | 'huawei' | 'zte' | null;
   model: string | null;
   ip: string;
   device_info?: DeviceInfo;
   capabilities: Capabilities;
+  lock?: LockState;
 }
 
 export interface CarrierCell {
@@ -293,6 +313,8 @@ export interface SignalData {
   neighbors: { lte: NeighborCell[]; nr: NeighborCell[] };
   rf_detail: string;
   ping_ms?: number | null;
+  plmn?: string;
+  cell?: { enb?: number; sector?: number; lte_mhz?: number; nr_mhz?: number; operator?: string };
 }
 
 export interface HistorySample {
@@ -316,6 +338,8 @@ export interface WatchdogsState {
   band_guard: boolean;
   ping_guard: boolean;
   guard_5g: boolean;
+  net_guard?: boolean;
+  net_guard_reboot?: boolean;
   auto_pin: boolean;
   ping_limit_ms: number;
   ping_server_label: string;
@@ -368,6 +392,7 @@ export interface TowerRow {
 
 export interface SpeedData {
   mbps: number;
+  phase?: 'upload';
   ul_mbps?: number;
   progress: number;
   idle_ping?: number;
@@ -381,6 +406,91 @@ export interface SpeedData {
   grade_letter?: 'A+' | 'A' | 'B' | 'C' | 'D' | string;
   grade_level?: 'low' | 'medium' | 'high';
   done: boolean;
+}
+
+export interface HistoryRow {
+  t: number;
+  rsrp4: number | null;
+  rsrq4: number | null;
+  sinr4: number | null;
+  rsrp5: number | null;
+  sinr5: number | null;
+  ping: number | null;
+  rx: number | null;
+  tx: number | null;
+}
+
+export interface UsageData {
+  today: number;
+  month: number;
+  days: Array<{ day: string; bytes: number }>;
+  since: string;
+  length: number;
+  quota_gb: number;
+  quota_day: number;
+}
+
+export interface HistoryData {
+  hours: number;
+  profile: string;
+  series: { from: number; to: number; step: number; rows: HistoryRow[] };
+  by_hour: Array<{ hour: number; ping: number | null; sinr4: number | null; n: number }>;
+  cells: Array<{
+    cell: string;
+    pci: string;
+    band: string;
+    share: number;
+    rsrp4: number | null;
+    sinr4: number | null;
+    rsrp5: number | null;
+    ping: number | null;
+    last: number;
+  }>;
+  events: Array<{ ts: number; kind: string; detail: string; seconds: number | null }>;
+  speedtests: Array<{
+    ts: number;
+    dl: number | null;
+    ul: number | null;
+    ping: number | null;
+    jitter: number | null;
+    loaded: number | null;
+    band: string;
+    provider: string;
+  }>;
+  usage: UsageData;
+}
+
+export type ScheduleAction = 'reboot' | 'reattach' | 'preset' | 'auto' | 'speedtest';
+
+export interface ScheduleItem {
+  id: string;
+  time: string;
+  /** 0 is Monday, as in Python. */
+  days: number[];
+  action: ScheduleAction;
+  enabled: boolean;
+  label: string;
+  lte_hex: string;
+  mode: string;
+  nr_bands: number[];
+}
+
+export type DesktopOption = 'notify' | 'tray' | 'close_to_tray' | 'start_with_windows' | 'auto_connect' | 'check_updates';
+export type DesktopOptions = Record<DesktopOption, boolean>;
+
+export interface DeviceRow {
+  name: string;
+  ip: string;
+  mac: string;
+  link: 'wifi' | 'lan';
+  band?: string;
+}
+
+export interface UpdateInfo {
+  latest?: string;
+  newer?: boolean;
+  url?: string;
+  error?: string;
 }
 
 export interface AlignmentData {
@@ -410,6 +520,8 @@ export interface SimStatusData {
 }
 
 export interface SmsMessage {
+  id?: string;
+  unread?: boolean;
   phone: string;
   date: string;
   content: string;
@@ -445,6 +557,11 @@ export interface BootstrapData {
   task: TaskStatus;
   watchdogs: WatchdogsState;
   logs: LogEntry[];
+  live_intervals: number[];
+  live_interval: number;
+  schedule: ScheduleItem[];
+  desktop: DesktopOptions;
 }
 
-export type TabKey = 'bands' | 'sector' | 'speed' | 'netlab' | 'guards' | 'gaming' | 'help';
+export type TabKey = 'bands' | 'sector' | 'speed' | 'netlab' | 'guards' | 'gaming' | 'monitor' | 'settings' | 'help';
+export type Translate = (key: string, vars?: Record<string, string | number>) => string;

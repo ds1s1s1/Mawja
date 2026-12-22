@@ -106,7 +106,7 @@ export function HelpProTab({
               {t('Refresh signal')}
             </span>
             <span className="flex items-center gap-1.5">
-              <kbd className="kbd-cap">Ctrl+1..7</kbd>
+              <kbd className="kbd-cap">Ctrl+1..9</kbd>
               {t('Switch tabs')}
             </span>
             <span className="flex items-center gap-1.5">

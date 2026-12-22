@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowDownUp, Loader2, RefreshCw, Wifi } from 'lucide-react';
+import { ArrowDownUp, Loader2, Lock, MapPin, RefreshCw, Square, Wifi } from 'lucide-react';
 import type { ConnectionState, HistorySample, SignalData, TaskStatus } from '../types';
 import { ArcSignalGauge, MultiMetricSparkline, type SparkMetric } from './SignalMeters';
 
@@ -9,6 +9,8 @@ interface TelemetryHeroProps {
   signal: SignalData | null;
   history: HistorySample[];
   task: TaskStatus;
+  onStop: () => void;
+  onOpenMap: () => void;
   onRefresh: () => void;
   onReconnect: () => void;
   t: (key: string, vars?: Record<string, string | number>) => string;
@@ -19,6 +21,8 @@ export function TelemetryHero({
   signal,
   history,
   task,
+  onStop,
+  onOpenMap,
   onRefresh,
   onReconnect,
   t,
@@ -231,6 +235,40 @@ export function TelemetryHero({
         </div>
 
         <div className="flex items-center gap-2 ms-auto">
+          {connected && connection.lock && (
+            <span
+              className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border ${
+                connection.lock.is_auto
+                  ? 'bg-slate-900 border-[#1B2840] text-slate-400'
+                  : 'bg-cyan-500/10 border-cyan-500/35 text-cyan-200'
+              }`}
+              title={t('Current lock')}
+            >
+              <Lock className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+              <bdi dir={connection.lock.is_auto ? undefined : 'ltr'}>
+                {connection.lock.is_auto ? t('All bands') : connection.lock.label}
+              </bdi>
+            </span>
+          )}
+          {connected && signal?.cell && (signal.cell.operator || signal.cell.enb) && (
+            <button
+              type="button"
+              onClick={onOpenMap}
+              title={t('Find this tower on CellMapper')}
+              className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#080D18] border border-[#1B2840] hover:border-slate-500 text-slate-300 cursor-pointer transition-colors"
+            >
+              <MapPin className="w-3 h-3 text-slate-400" strokeWidth={1.75} />
+              <bdi dir="ltr">
+                {[
+                  signal.cell.operator,
+                  signal.cell.enb && `eNB ${signal.cell.enb}/${signal.cell.sector}`,
+                  signal.cell.lte_mhz && `${signal.cell.lte_mhz} MHz`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </bdi>
+            </button>
+          )}
           {connected && signal?.rx_formatted && (
             <div className="rf-num flex items-center gap-1.5 bg-[#080D18] border border-[#1B2840] px-2.5 py-0.5 rounded-md">
               <ArrowDownUp className="w-3 h-3 text-cyan-400" />
@@ -249,6 +287,14 @@ export function TelemetryHero({
                   {Math.round(task.progress * 100)}%
                 </span>
               )}
+              <button
+                type="button"
+                onClick={onStop}
+                className="flex items-center gap-1 ps-2 ms-1 border-s border-amber-500/35 font-semibold text-amber-100 hover:text-white cursor-pointer"
+              >
+                <Square className="w-2.5 h-2.5 fill-current" />
+                {t('Stop')}
+              </button>
             </div>
           )}
         </div>

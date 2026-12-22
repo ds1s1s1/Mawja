@@ -312,6 +312,7 @@ class MonitoringMixin:
         profile = self._active_profile_name
         return _done({
             'hours': hours,
+            'profile': profile,
             'series': self._db.series(profile, hours),
             'by_hour': self._db.by_hour(profile),
             'cells': self._db.cells(profile),

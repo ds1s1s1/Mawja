@@ -51,7 +51,7 @@ class MawjaBridgeTests(unittest.TestCase):
         decoded = json.loads(encoded)
         data = decoded['data']
         self.assertEqual(data['app_name'], 'Mawja')
-        self.assertEqual(data['version'], '6.2.0')
+        self.assertEqual(data['version'], '7.0.0')
         self.assertIn('TP-Link Archer NX200 v2.0 (5G)', data['models'])
         self.assertEqual(data['language'], 'en')
         self.assertEqual(data['dir'], 'ltr')

@@ -1,3 +1,4 @@
+import { useEffect, useState, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import { ShieldAlert } from 'lucide-react';
 import type { BandItem } from '../../types';
@@ -78,4 +79,66 @@ export function formatDeltaDb(val: number | null | undefined): string {
   if (val > 0) return `+${val} dB`;
   if (val < 0) return `${val} dB`;
   return '0 dB';
+}
+
+export const BTN_PRIMARY =
+  'h-7 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-35 text-[11px] font-semibold text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer';
+export const BTN_GHOST =
+  'h-7 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-white/10 disabled:opacity-35 text-[11px] font-medium text-slate-200 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer';
+export const FIELD =
+  'h-7 rounded-md bg-[#090C11] border border-white/10 px-2 text-[11px] text-slate-100 disabled:opacity-35';
+
+/** A button that asks once more before it runs. */
+export function ConfirmButton({
+  onConfirm,
+  confirmLabel,
+  children,
+  disabled,
+  title,
+  className = BTN_GHOST,
+}: {
+  onConfirm: () => void;
+  confirmLabel: string;
+  children: ReactNode;
+  disabled?: boolean;
+  title?: string;
+  className?: string;
+}) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const timer = window.setTimeout(() => setArmed(false), 3500);
+    return () => window.clearTimeout(timer);
+  }, [armed]);
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      title={title}
+      aria-label={armed ? confirmLabel : title}
+      onClick={() => {
+        if (armed) onConfirm();
+        setArmed(!armed);
+      }}
+      className={armed ? `${className} !w-auto px-2.5 !bg-rose-600 !text-white !border-rose-400` : className}
+    >
+      {armed ? <span className="whitespace-nowrap">{confirmLabel}</span> : children}
+    </button>
+  );
+}
+
+/** Arabic text with Gregorian dates and the digits the rest of the app uses. */
+export function dateLocale(): string {
+  const lang = document.documentElement.lang;
+  return lang === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : lang === 'es' ? 'es-ES' : 'en-GB';
+}
+
+export function formatDateTime(ts: number): string {
+  return new Date(ts * 1000).toLocaleString(dateLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1e12) return `${(bytes / 1e12).toFixed(2)} TB`;
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  return `${Math.round(bytes / 1e6)} MB`;
 }

@@ -95,6 +95,7 @@ export function SpeedTab({
               <div className="font-sans text-[10px] text-slate-400">{t('Loaded ping')}</div>
               <div className="text-sm font-semibold text-amber-300 mt-0.5">
                 {speed?.loaded_ping != null ? `${speed.loaded_ping} ms` : '--'}
+                {speed?.loaded_ul_ping != null && <span className="text-[10px] text-slate-400">{` ↑${speed.loaded_ul_ping}`}</span>}
               </div>
             </div>
             <div className="rounded-lg bg-[#0F141D] border border-white/10 p-2">
@@ -106,7 +107,7 @@ export function SpeedTab({
             <div className="rounded-lg bg-[#0F141D] border border-white/10 p-2">
               <div className="font-sans text-[10px] text-slate-400">{t('Loss')}</div>
               <div className="text-sm font-semibold text-slate-200 mt-0.5">
-                {speed?.loss_pct != null ? `${speed.loss_pct}%` : '0%'}
+                {speed?.loss_pct != null ? `${speed.loss_pct}%` : '--'}
               </div>
             </div>
           </div>
@@ -162,7 +163,6 @@ export function SpeedTab({
                   loss_pct: 0,
                 }))
             )
-              .slice(0, 5)
               .map((row) => {
                 const ms = row.avg_ms;
                 const color =
@@ -252,7 +252,7 @@ export function SpeedTab({
           {benchmarkRows.length === 0 ? (
             <div className="text-[11px] text-slate-500 text-center py-2.5">{t('No benchmark runs yet')}</div>
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-white/10">
+            <div className="overflow-auto max-h-44 rounded-lg border border-white/10">
               <table className="w-full text-[11px] text-start">
                 <thead className="bg-[#0B1220] text-slate-400 border-b border-white/10">
                   <tr>
@@ -265,7 +265,7 @@ export function SpeedTab({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5 rf-num">
-                  {benchmarkRows.slice(0, 4).map((br, idx) => (
+                  {benchmarkRows.map((br, idx) => (
                     <tr key={br.bands} className={idx === 0 ? 'bg-emerald-500/6' : ''}>
                       <td className="py-1 px-2 font-semibold text-slate-100">{br.bands}</td>
                       <td className="py-1 px-2 text-sky-300">{br.ping_ms != null ? `${br.ping_ms}ms` : '--'}</td>

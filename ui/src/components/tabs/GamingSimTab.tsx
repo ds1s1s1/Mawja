@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { AlertTriangle, KeyRound, Mail, Send, Shield, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Hash, KeyRound, Mail, Reply, Send, Shield, ShieldCheck, Trash2 } from 'lucide-react';
 import type { BootstrapData, ConnectionState, NatCgnatResult, SimStatusData, SmsMessage } from '../../types';
-import { GuardBanner, SwitchRow } from './SharedPrimitives';
+import { BTN_GHOST, ConfirmButton, FIELD, GuardBanner, SwitchRow } from './SharedPrimitives';
 
 interface GamingSimTabProps {
   boot: BootstrapData;
@@ -10,7 +10,13 @@ interface GamingSimTabProps {
   fullconeEnabled: boolean | null;
   simStatus: SimStatusData | null;
   smsMessages: SmsMessage[];
+  autoPin: boolean;
+  ussd: { code?: string; reply?: string; error?: string } | null;
   actions: {
+    setWatchdog: (name: string, enabled: boolean, value?: unknown) => void;
+    sendUssd: (code: string) => void;
+    deleteSms: (id: string) => void;
+    markSmsRead: (id: string) => void;
     detectNatCgnat: () => void;
     setFullconeNat: (enable: boolean) => void;
     applyGamingNat: (pcIp: string, enable: boolean) => void;
@@ -31,6 +37,8 @@ export function GamingSimTab({
   fullconeEnabled,
   simStatus,
   smsMessages,
+  autoPin,
+  ussd,
   actions,
   t,
 }: GamingSimTabProps) {
@@ -41,6 +49,7 @@ export function GamingSimTab({
   const [newPinInput, setNewPinInput] = useState('');
   const [smsTo, setSmsTo] = useState('');
   const [smsBody, setSmsBody] = useState('');
+  const [ussdCode, setUssdCode] = useState('');
 
   const connected = connection.connected;
   const caps = connection.capabilities;
@@ -245,6 +254,16 @@ export function GamingSimTab({
               {t('Unlock with PUK')}
             </button>
           </div>
+          {caps.sim_pin_write && (
+            <div className="rounded-lg bg-[#090C11] border border-white/10">
+              <SwitchRow
+                checked={autoPin}
+                onChange={(v) => actions.setWatchdog('auto_pin', v)}
+                label={t('Enter the PIN for me every time')}
+                description={t('Only while 3 tries are left, and never again after a refusal.')}
+              />
+            </div>
+          )}
         </div>
       </div>
 
@@ -296,10 +315,41 @@ export function GamingSimTab({
             <div className="py-12 text-center text-xs text-slate-500">{t('Press Read SMS to load messages.')}</div>
           ) : (
             smsMessages.map((m, i) => (
-              <div key={`${m.phone}-${m.date}-${i}`} className="rounded-lg bg-[#0F141D] border border-white/10 px-3 py-2 text-xs">
+              <div
+                key={m.id || `${m.phone}-${m.date}-${i}`}
+                className={`rounded-lg bg-[#0F141D] border px-3 py-2 text-xs ${m.unread ? 'border-cyan-500/45' : 'border-white/10'}`}
+              >
                 <div className="flex items-center justify-between text-[11px] mb-1">
                   <bdi className="rf-num font-semibold text-cyan-300">{m.phone}</bdi>
-                  <span className="rf-num text-slate-500">{m.date}</span>
+                  <span className="flex items-center gap-1.5">
+                    {m.unread && m.id && (
+                      <button type="button" onClick={() => actions.markSmsRead(m.id!)} className="text-cyan-300 hover:text-cyan-100 cursor-pointer">
+                        {t('Mark as read')}
+                      </button>
+                    )}
+                    <span className="rf-num text-slate-500">{m.date}</span>
+                    {caps.sms_send && (
+                      <button
+                        type="button"
+                        title={t('Reply')}
+                        aria-label={t('Reply')}
+                        onClick={() => setSmsTo(m.phone)}
+                        className="p-0.5 text-slate-500 hover:text-slate-200 cursor-pointer"
+                      >
+                        <Reply className="w-3.5 h-3.5 icon-directional" strokeWidth={1.75} />
+                      </button>
+                    )}
+                    {m.id && (
+                      <ConfirmButton
+                        onConfirm={() => actions.deleteSms(m.id!)}
+                        confirmLabel={t('Delete?')}
+                        title={t('Delete')}
+                        className="p-0.5 rounded text-slate-500 hover:text-rose-300 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </ConfirmButton>
+                    )}
+                  </span>
                 </div>
                 <p className="text-slate-200 whitespace-pre-wrap leading-relaxed select-text">
                   <bdi>{m.content}</bdi>
@@ -308,6 +358,32 @@ export function GamingSimTab({
             ))
           )}
         </div>
+
+        {caps.ussd && (
+          <form
+            className="space-y-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              actions.sendUssd(ussdCode);
+            }}
+          >
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="ussd" className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
+                <Hash className="w-3.5 h-3.5 text-cyan-400" strokeWidth={1.75} />
+                {t('Service codes (USSD)')}
+              </label>
+              <input id="ussd" type="text" value={ussdCode} onChange={(e) => setUssdCode(e.target.value)} placeholder="*166#" dir="ltr" className={`${FIELD} rf-num w-28 text-center ms-auto`} />
+              <button type="submit" disabled={!connected || !ussdCode.trim()} className={BTN_GHOST}>
+                {t('Send')}
+              </button>
+            </div>
+            {ussd && (
+              <p className={`rounded-lg bg-[#090C11] border border-white/10 p-2 text-[11px] whitespace-pre-wrap select-text ${ussd.error ? 'text-rose-300' : 'text-slate-200'}`}>
+                <bdi>{ussd.error ?? ussd.reply}</bdi>
+              </p>
+            )}
+          </form>
+        )}
       </div>
     </div>
   );

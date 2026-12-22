@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { ArrowUpDown, Award, Compass, Lock, Radar, Unlock } from 'lucide-react';
 import type { ConnectionState, SignalData, TaskStatus, TowerRow } from '../../types';
 import { AnimatedSignalBar } from '../SignalMeters';
-import { GuardBanner, parseDbValue } from './SharedPrimitives';
+import { ConfirmButton, GuardBanner, parseDbValue } from './SharedPrimitives';
 
 type SortField = 'score' | 'rsrp' | 'sinr' | 'pci' | 'ping';
 
@@ -263,6 +263,8 @@ export function RadarTab({ connection, signal, task, towerRows, towerSummary, ac
             <GuardBanner message={t(caps.cell_lock_reason)} code={caps.cell_lock_code} />
           )}
 
+          {connected && caps.cell_lock && caps.cell_lock_warning && <GuardBanner message={caps.cell_lock_warning} />}
+
           <div className="grid grid-cols-2 gap-2">
             <div className="flex flex-col gap-1">
               <label className="rf-num text-[11px] text-slate-400">PCI</label>
@@ -303,15 +305,15 @@ export function RadarTab({ connection, signal, task, towerRows, towerSummary, ac
         </div>
 
         <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/10">
-          <button
-            type="button"
+          <ConfirmButton
             disabled={!connected || !caps.cell_lock}
-            onClick={() => actions.applyCellLock(pciInput, earfcnInput, true)}
+            onConfirm={() => actions.applyCellLock(pciInput, earfcnInput, true)}
+            confirmLabel={t('Lock to this cell?')}
             className="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-30 disabled:cursor-not-allowed text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
             <Lock className="w-3.5 h-3.5" strokeWidth={1.75} />
             {t('Lock to this cell')}
-          </button>
+          </ConfirmButton>
           <button
             type="button"
             disabled={!connected || !caps.cell_lock}

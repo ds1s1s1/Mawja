@@ -13,7 +13,7 @@ from ds1_router_lock import constants
 
 class MawjaPolishAndAnimationTests(unittest.TestCase):
     def test_rebrand_version_and_palette(self):
-        self.assertEqual(ds1_router_lock.__version__, '6.2.0')
+        self.assertEqual(ds1_router_lock.__version__, '7.0.0')
         self.assertEqual(constants.APP_NAME, 'Mawja')
         self.assertEqual(constants.COLOR_BG, '#080C14')
         self.assertEqual(constants.COLOR_CARD, '#101726')

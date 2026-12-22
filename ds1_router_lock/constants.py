@@ -92,6 +92,10 @@ INDIVIDUAL_5G_BANDS = {
     'n1': 1, 'n3': 3, 'n28': 28, 'n38': 38, 'n40': 40, 'n41': 41, 'n77': 77, 'n78': 78,
 }
 
+# Bands used outside the Gulf. Hidden behind "More bands" in the UI.
+EXTRA_4G_BANDS = (2, 4, 12, 13, 17, 18, 19, 25, 26, 32, 34, 39, 42, 43, 66, 71)
+EXTRA_5G_BANDS = (2, 5, 7, 8, 12, 20, 25, 66, 71, 75, 79)
+
 # (label, band number, LTE band mask) tried one by one during the tower scan
 RADAR_SCAN_BANDS = [
     ('B3 (1800 MHz)', '3', '4'),
