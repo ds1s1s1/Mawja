@@ -615,7 +615,7 @@ class RealLibraryCallTests(unittest.TestCase):
         sent = []
 
         class Session(FakeConnection):
-            def get(self, endpoint):
+            def get(self, endpoint, **_options):  # huawei-lte-api 3.1+ also passes params and prefix
                 reply = replies.get(endpoint, {})
                 if isinstance(reply, Exception):
                     raise reply
