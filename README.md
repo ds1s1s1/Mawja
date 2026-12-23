@@ -97,6 +97,8 @@ The Huawei and ZTE parts follow the public protocol work of other projects and h
 1. Get `Mawja.exe` from the [latest release](https://github.com/ds1s1s1/ds1-router-lock/releases/latest).
 2. Run it. It is a single file and there is nothing to install.
 
+The Android app is `Mawja.apk` in the same release. Android asks you to allow installing apps from outside the store the first time.
+
 > [!NOTE]
 > The exe isn't code-signed, so Windows SmartScreen may warn you the first time. Click **More info** and then **Run anyway**. Some antivirus tools also flag PyInstaller apps by mistake; you can always [build it yourself](#building-from-source).
 
