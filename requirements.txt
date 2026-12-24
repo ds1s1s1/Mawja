@@ -3,3 +3,8 @@ huawei-lte-api>=3.0
 tplinkrouterc6u>=5.45
 speedtest-cli>=2.1
 requests>=2.31
+# Pulled in by the packages above. Older versions have known security problems.
+bottle>=0.12.20
+certifi>=2026.10.18
+idna>=3.15
+pycryptodomex>=3.19.1
