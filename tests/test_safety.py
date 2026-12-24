@@ -114,10 +114,11 @@ class LockoutTests(unittest.TestCase):
             client.wait_for_attach(timeout=0.2, poll_interval=0)
         depths = []
         for _ in range(5):
-            with self.assertRaises(hw.HuaweiAuthError) as refused:
+            try:  # assertRaises would clear the traceback
                 client.get_signal()
-            depths.append(len(traceback.extract_tb(refused.exception.__traceback__)))
-        self.assertEqual(len(set(depths)), 1, 'the kept error must not grow while polling')
+            except hw.HuaweiAuthError as e:
+                depths.append(len(traceback.extract_tb(e.__traceback__)))
+        self.assertEqual(depths, depths[:1] * 5, 'the kept error must not grow while polling')
         self.assertEqual(len(logins), 2, 'one login to connect and one refused one, never more')
 
     def test_a_locked_tplink_router_is_not_asked_again_under_another_name(self):
