@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Read-only checker for open 'auto-triage' GitHub issues in ds1s1s1/ds1-router-lock.
+    Read-only checker for open 'auto-triage' GitHub issues in ds1s1s1/Mawja.
 .DESCRIPTION
     Designed for Windows Task Scheduler or manual polling. Queries GitHub via `gh issue list`
     and reports any open issues labeled `auto-triage` without modifying git or GitHub state.
@@ -9,7 +9,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Repo = 'ds1s1s1/ds1-router-lock',
+    [string]$Repo = 'ds1s1s1/Mawja',
     [string]$Label = 'auto-triage',
     [int]$Limit = 20,
     [switch]$Json
