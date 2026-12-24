@@ -10,6 +10,7 @@ import requests
 
 from ..i18n import tr
 from ..signal_utils import hex_to_band_numbers
+from . import toggle_mobile_data
 
 ALL_LTE_BANDS = '0xA3E2AB0908DF'
 ALL_NR_BANDS = (1, 2, 3, 5, 7, 8, 20, 28, 38, 40, 41, 50, 51, 66, 70, 71, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84)
@@ -210,7 +211,10 @@ class ZTEController:
             time.sleep(0.5)
             self._write('BAND_SELECT', 'WAN_PERFORM_LTE_BAND_LOCK', 'SET_LTE_BAND_LOCK',
                         is_gw_band='0', gw_band_mask='0', is_lte_band='1', lte_band_mask=mask, lte_band_lock=mask)
-            nr_bands = sorted(int(b) for b in nr_bands_list or ()) or (ALL_NR_BANDS if is_auto else ())
+            nr_bands = sorted(int(b) for b in nr_bands_list or ())
+            # No 5G bands also has to clear an earlier 5G lock
+            if not nr_bands and (is_auto or (self.get_band_lock() or {}).get('nr_bands')):
+                nr_bands = ALL_NR_BANDS
             if nr_bands:
                 self._write('WAN_PERFORM_NR5G_BAND_LOCK', 'SET_NR5G_BAND_LOCK',
                             nr5g_band_mask=','.join(str(b) for b in nr_bands))
@@ -222,9 +226,9 @@ class ZTEController:
 
     def reattach_wan(self):
         with self._lock:
-            self._write('DISCONNECT_NETWORK', notCallback='true')
-            time.sleep(1.2)
-            self._write('CONNECT_NETWORK', notCallback='true')
+            toggle_mobile_data(
+                lambda value: self._write('CONNECT_NETWORK' if value == '1' else 'DISCONNECT_NETWORK', notCallback='true'),
+                lambda: time.sleep(1.2), ZTEAuthError)
 
     def wait_for_attach(self, *, require_nr=False, timeout=15.0, poll_interval=1.0):
         deadline = time.monotonic() + max(0.0, float(timeout))

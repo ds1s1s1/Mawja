@@ -13,6 +13,8 @@ def snapshot_band_state(engine, client):
             sel_4g = [int(x) for x in (info.get('sel_4g') or []) if str(x).isdigit()]
             sel_5g = [int(x) for x in (info.get('sel_5g') or []) if str(x).isdigit()]
             selected_mode = str(info.get('selected_mode', '1')).strip()
+            if not selected_mode:  # the read failed, which does not mean automatic
+                return None
             net_mode = str(info.get('network_mode', '5G/4G')).strip() or '5G/4G'
             lte_hex = 'AUTO' if (selected_mode == '1' or not sel_4g) else f'{band_mask(sel_4g):X}'
             return {

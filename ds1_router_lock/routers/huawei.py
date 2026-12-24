@@ -15,6 +15,7 @@ from ..cells import lte_frequency
 from ..constants import EXTRA_5G_BANDS, INDIVIDUAL_5G_BANDS
 from ..i18n import tr
 from ..signal_utils import band_mask, hex_to_band_numbers, parse_db_num
+from . import toggle_mobile_data
 
 try:
     from huawei_lte_api.Client import Client
@@ -362,6 +363,7 @@ class HuaweiController:
         self._lock = threading.Lock()
         self.connection = None
         self.client = None
+        self._login_refused = None  # polling goes on after an error, and each refused login counts towards a lockout
         self._capability_cache = {}  # endpoint -> 'A' | 'E' (100003) | 'F' (-1 / 100002)
         self._feature_switches = {}
         self._last_net_mode = {}
@@ -428,6 +430,8 @@ class HuaweiController:
     def _connect_unlocked(self):
         if not HUAWEI_AVAILABLE and self._connection_factory is None:
             raise HuaweiError('huawei-lte-api is not installed.')
+        if self._login_refused:
+            raise self._login_refused
         ensure_safe_huawei_logging()
         self._close_unlocked()
         url = f'http://{self.ip}/'
@@ -447,15 +451,17 @@ class HuaweiController:
                     huawei_exc.LoginErrorUsernamePasswordOverrunException,
                 ))
             ):
-                raise HuaweiAuthError(
+                self._login_refused = HuaweiAuthError(
                     f'Huawei login rejected (code {code or "auth"}): check password/account lockout.',
                     code=code, endpoint='user/login',
-                ) from e
+                )
+                raise self._login_refused from e
             raise HuaweiError(f'Huawei connection failed: {e}', code=code, endpoint='user/login') from e
 
     def connect(self):
         """Open an authenticated UserSession, verify state-login, and load safe capability flags."""
         with self._lock:
+            self._login_refused = None
             self._connect_unlocked()
             # Verify authenticated session via state-login or signal read
             try:
@@ -595,6 +601,8 @@ class HuaweiController:
         try:
             res = self._call(endpoint, lambda conn, _cli: conn.get(endpoint) or {})
             return res if isinstance(res, dict) else {}
+        except HuaweiAuthError:
+            raise
         except (HuaweiPermissionError, HuaweiUnsupportedError, HuaweiRequestFormatError):
             return {}
         except HuaweiError as e:
@@ -1258,24 +1266,24 @@ class HuaweiController:
 
         Never uses unverified dialup/dial Action=0 fallback.
         """
-        self._call('dialup/mobile-dataswitch',
-                   lambda conn, _cli: conn.post_set('dialup/mobile-dataswitch', {'dataswitch': '0'}),
-                   allow_cached_skip=False)
+        def switch(value):
+            self._call('dialup/mobile-dataswitch',
+                       lambda conn, _cli: conn.post_set('dialup/mobile-dataswitch', {'dataswitch': value}),
+                       allow_cached_skip=False)
 
-        drop_deadline = time.monotonic() + max(0.0, float(drop_timeout))
-        while time.monotonic() < drop_deadline:
-            st = self._get_optional('monitoring/status')
-            csps = self._get_optional('net/csps_state')
-            conn_st = str(st.get('ConnectionStatus', '')).strip()
-            ps_st = str(csps.get('psstate', '')).strip()
-            if (conn_st and conn_st != '901') or ps_st == '0':
-                break
-            if poll_interval > 0:
-                time.sleep(poll_interval)
+        def wait_for_drop():
+            drop_deadline = time.monotonic() + max(0.0, float(drop_timeout))
+            while time.monotonic() < drop_deadline:
+                st = self._get_optional('monitoring/status')
+                csps = self._get_optional('net/csps_state')
+                conn_st = str(st.get('ConnectionStatus', '')).strip()
+                ps_st = str(csps.get('psstate', '')).strip()
+                if (conn_st and conn_st != '901') or ps_st == '0':
+                    break
+                if poll_interval > 0:
+                    time.sleep(poll_interval)
 
-        self._call('dialup/mobile-dataswitch',
-                   lambda conn, _cli: conn.post_set('dialup/mobile-dataswitch', {'dataswitch': '1'}),
-                   allow_cached_skip=False)
+        toggle_mobile_data(switch, wait_for_drop, HuaweiAuthError)
 
         reconn_deadline = time.monotonic() + max(0.0, float(reconnect_timeout))
         last_conn = ''

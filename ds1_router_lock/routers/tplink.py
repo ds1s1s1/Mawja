@@ -20,6 +20,7 @@ except ImportError:
 
 from ..i18n import tr
 from ..signal_utils import hex_to_band_numbers
+from . import toggle_mobile_data
 
 try:
     import tplinkrouterc6u
@@ -1277,26 +1278,24 @@ class TPLinkController:
             # NX200 FW 1.3.0 reports connectStatus='4' for connected data and '1' for disconnected; '2' on older builds.
             connected_states = (initial_status,) if initial_status in CONNECTED_LINK_STATES else CONNECTED_LINK_STATES
 
-            self._exec_act(
-                router, act_cls.SET, 'DEV2_LTE_WAN_CFG', LTE_STACK,
-                format_ex_attrs({'dataSwitchStatusBackup': '0', 'profileAction': '0'}),
-                require_data=False,
-            )
+            def switch(value):
+                self._exec_act(
+                    router, act_cls.SET, 'DEV2_LTE_WAN_CFG', LTE_STACK,
+                    format_ex_attrs({'dataSwitchStatusBackup': value, 'profileAction': '0'}),
+                    require_data=False,
+                )
 
-            drop_deadline = time.monotonic() + max(0.0, float(drop_timeout))
-            while time.monotonic() < drop_deadline:
-                links = self._read_optional_full(router, act_cls.GET, 'DEV2_LTE_LINK_CFG', LTE_STACK)
-                st = str(links[0].get('connectStatus', '')).strip() if links else ''
-                if st in DISCONNECTED_LINK_STATES:
-                    break
-                if poll_interval > 0:
-                    time.sleep(poll_interval)
+            def wait_for_drop():
+                drop_deadline = time.monotonic() + max(0.0, float(drop_timeout))
+                while time.monotonic() < drop_deadline:
+                    links = self._read_optional_full(router, act_cls.GET, 'DEV2_LTE_LINK_CFG', LTE_STACK)
+                    st = str(links[0].get('connectStatus', '')).strip() if links else ''
+                    if st in DISCONNECTED_LINK_STATES:
+                        break
+                    if poll_interval > 0:
+                        time.sleep(poll_interval)
 
-            self._exec_act(
-                router, act_cls.SET, 'DEV2_LTE_WAN_CFG', LTE_STACK,
-                format_ex_attrs({'dataSwitchStatusBackup': '1', 'profileAction': '0'}),
-                require_data=False,
-            )
+            toggle_mobile_data(switch, wait_for_drop, (TPLinkAuthError, TPLinkSessionExpiredError))
 
             reconn_deadline = time.monotonic() + max(0.0, float(reconnect_timeout))
             while True:

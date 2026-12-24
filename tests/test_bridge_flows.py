@@ -10,9 +10,12 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
+import requests
+
 from ds1_router_lock import bridge, cli, monitoring, storage
 from ds1_router_lock.extras import version_tuple
 from ds1_router_lock.i18n import tr
+from ds1_router_lock.services.watchdogs import snapshot_band_state
 
 
 class FakeTPLink:
@@ -125,6 +128,97 @@ class FlowTests(unittest.TestCase):
         self.assertFalse(done.is_alive(), 'apply_custom_bands never came back')
         self.assertEqual(self.router.lock[0], '5')
         self.assertFalse(any('Bands locked' in t['message'] for t in self.got('toast')))
+
+    def test_a_lock_that_fails_half_way_is_undone(self):
+        # The router took the bands and then the connection broke before it could confirm
+        api = self.connected(lock=('5', '5G/4G', [78]))
+        real, failures = self.router.apply_band, [requests.ReadTimeout('timed out')]
+
+        def apply_band(*args):
+            real(*args)
+            if failures:
+                raise failures.pop()
+
+        self.router.apply_band = apply_band
+        api.apply_custom_bands([28], [], '00')
+        self.assertEqual(self.router.lock, ('5', '5G/4G', [78]))
+        self.assertIn('error', [t['level'] for t in self.got('toast')])
+
+    def test_a_lock_the_router_refused_outright_changes_nothing(self):
+        api = self.connected(lock=('5', '5G/4G', [78]))
+        self.router.apply_band = mock.Mock(side_effect=RuntimeError('refused'))
+        api.apply_custom_bands([28], [], '00')
+        self.assertEqual(self.router.apply_band.call_count, 1)
+
+    def test_dead_bands_on_a_router_that_hides_its_lock_go_back_to_automatic(self):
+        api = self.connected()
+        self.router.get_band_search_info = mock.Mock(side_effect=RuntimeError('not on this firmware'))
+        self.router.dead_bands = {28}
+        api.apply_custom_bands([28], [], '00')
+        self.assertEqual((self.router.lock[0], self.router.lock[2]), ('AUTO', []))
+
+    def test_the_revert_is_tried_again_when_the_router_is_busy(self):
+        api = self.connected(lock=('5', '5G/4G', [78]))
+        self.router.dead_bands = {28}
+        real, failures = self.router.apply_band, [RuntimeError('busy'), RuntimeError('busy')]
+
+        def apply_band(hex_, mode='00', nr=None):
+            if hex_ == '5' and failures:
+                raise failures.pop()
+            real(hex_, mode, nr)
+
+        self.router.apply_band = apply_band
+        api.apply_custom_bands([28], [], '00')
+        self.assertEqual(self.router.lock[0], '5')
+
+    def test_without_reattach_the_old_connection_is_given_time_to_drop(self):
+        # For a few seconds after a band change the router still reports the connection it had
+        api = self.connected(lock=('5', '5G/4G', []))
+        api._auto_reattach = False
+        self.router.dead_bands = {28}
+        clock = {'slept': 0.0}
+        bridge.time.sleep.side_effect = lambda s: clock.__setitem__('slept', clock['slept'] + s)
+        real = self.router.wait_for_attach
+
+        def wait(**kwargs):
+            return real(**kwargs) if clock['slept'] >= 3 else {'connected': True, 'connect_status': '4', 'nr_attached': True}
+
+        self.router.wait_for_attach = wait
+        api.apply_custom_bands([28], [], '00')
+        self.assertEqual(self.router.lock[0], '5')
+
+    def test_an_unreadable_tplink_lock_is_not_taken_for_automatic(self):
+        # The client answers with an empty mode when the read failed
+        router = FakeTPLink(('5', '5G/4G', [78]))
+        info = {'selected_mode': '', 'network_mode': '5G/4G', 'sel_4g': [], 'sel_5g': []}
+        router.get_band_search_info = lambda: info
+        self.assertIsNone(snapshot_band_state('tplink', router))
+
+    def test_closing_waits_for_a_slow_scan_step_to_put_the_bands_back(self):
+        # One step on a dead band can take over a minute on Huawei
+        self.sleep.stop()
+        real_sleep = time.sleep
+        api = self.connected(lock=('5', '5G/4G', []), sync=False)
+        in_step, waited = threading.Event(), {'s': 0.0}
+
+        def work():
+            with api._bands_restored():
+                api._apply_band_raw('4', '00', [], allow_reattach=False)
+                in_step.set()
+                while waited['s'] < 75:
+                    real_sleep(0.001)
+
+        def sleep(seconds):
+            waited['s'] += seconds
+            real_sleep(0.002)
+
+        api._auto_reattach = False
+        with mock.patch.object(bridge.time, 'sleep', sleep):
+            api._start_exclusive_task('scan', work)
+            self.assertTrue(in_step.wait(5))
+            api._shutdown()
+        self.sleep.start()
+        self.assertEqual(self.router.lock[0], '5')
 
     def test_tower_scan_puts_the_routers_own_lock_back(self):
         # The lock was made earlier, so the app only knows about it by asking the router

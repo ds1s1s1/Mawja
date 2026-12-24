@@ -594,7 +594,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             already, self._closed = self._closed, True
             mini, self._mini, self._window = self._mini, None, None
         if already:
-            self._shutdown_done.wait(60)
+            self._shutdown_done.wait(150)
             return
         try:
             self._close_everything(mini)
@@ -608,8 +608,9 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         self._stop_event.set()
         self._alignment_active = False
         self._want_link = False
-        # A scan that is still running has to put the bands back before the session goes away
-        for _ in range(160):
+        # A scan that is still running has to put the bands back before the session goes away.
+        # One step on a dead band can take over a minute, and Safe-Lock may have to undo it.
+        for _ in range(480):
             if not self._is_running_task:
                 break
             time.sleep(0.25)
@@ -1492,21 +1493,34 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
     def _apply_band_with_safe_lock(self, lte_hex, mode='00', nr_bands_list=None, *, silent=False,
                                    allow_reattach=True, timeout=15.0):
         """Apply band lock and auto-revert via Safe-Lock if cellular/5G attach fails."""
-        snap = None
-        if self._safe_lock:
+        def _read():
             with self._api_lock:
-                snap = snapshot_band_state(self._active_engine, self._client)
+                return snapshot_band_state(self._active_engine, self._client)
 
-        self._apply_band_raw(lte_hex, mode, nr_bands_list, silent=silent, allow_reattach=allow_reattach)
+        before = _read()
+        # Some firmwares do not report their lock. Then it is the last one set here, or automatic.
+        snap = before or {'lte_hex': self._locked_hex_target, 'mode': self._locked_mode_target, 'nr_bands': list(self._locked_nr_list)}
+        try:
+            self._apply_band_raw(lte_hex, mode, nr_bands_list, silent=silent, allow_reattach=allow_reattach)
+        except AUTH_ERRORS:
+            raise
+        except Exception:
+            # Half of the change may be on the router
+            if before is None or _read() != before:
+                self._append_log(tr('Putting the previous bands back...'))
+                self._put_bands_back(snap['lte_hex'], snap['mode'], snap['nr_bands'])
+            raise
 
-        if snap is None:
+        if not self._safe_lock:
             return {'ok': True, 'reverted': False, 'reason': ''}
+        if not (allow_reattach and self._auto_reattach):
+            time.sleep(3)  # until then the router can still report the connection it had before
 
         # Only TP-Link reports 5G reliably without traffic, so the others are judged by the data connection
         require_nr = self._active_engine == 'tplink' and bool(self._locked_nr_list) and str(mode or '00').strip() in ('00', '08', '5G/4G', '5G Preferred', '5G Only')
 
         def _revert_fn(rev_hex, rev_mode, rev_nr):
-            self._apply_band_raw(rev_hex, rev_mode, rev_nr, silent=True, allow_reattach=True)
+            self._put_bands_back(rev_hex, rev_mode, rev_nr)
 
         with self._api_lock:
             verdict = verify_or_revert_band_lock(
