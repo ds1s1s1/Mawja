@@ -199,6 +199,8 @@ class SignalScreen extends ConsumerWidget {
                   child: TextField(
                     controller: pwdCtrl,
                     obscureText: obscurePwd,
+                    autocorrect: false, // a shown password must not end up in the keyboard's dictionary
+                    enableSuggestions: false,
                     style: MawjaTypography.mono.copyWith(fontSize: 13),
                     decoration: InputDecoration(
                       labelText: '\u2068${t('password')}\u2069',

@@ -156,6 +156,10 @@ void main() {
       );
       await expectLater(badAuth.connect(), throwsA(isA<TpLinkAuthException>()));
       expect(attempts, 2); // tries 'user' and 'admin' once each, then stops immediately to prevent lockout
+      for (var i = 0; i < 5; i++) {
+        await expectLater(badAuth.getSignal(), throwsA(isA<TpLinkAuthException>()));
+      }
+      expect(attempts, 2, reason: 'a refresh must not send the refused password again');
     });
   });
 
@@ -358,6 +362,31 @@ void main() {
       expect(logins, 2);
     });
 
+    test('a password that stops working is not sent again with every refresh', () async {
+      var logins = 0;
+      final hw = HuaweiController(
+        ip: '192.168.8.1',
+        password: 'old',
+        transport: (method, uri, headers, body) async {
+          if (uri.path.endsWith('challenge_login')) {
+            return (statusCode: 200, body: xml({'salt': '0011', 'servernonce': 'abc', 'iterations': '1'}), headers: none);
+          }
+          if (uri.path.endsWith('authentication_login')) {
+            logins++;
+            return (statusCode: 200, body: '<error><code>108006</code></error>', headers: none);
+          }
+          if (uri.path.endsWith('device/signal')) {
+            return (statusCode: 200, body: '<error><code>125002</code></error>', headers: none);
+          }
+          return (statusCode: 200, body: '<response/>', headers: none);
+        },
+      );
+      for (var i = 0; i < 5; i++) {
+        await expectLater(hw.getSignal(), throwsA(isA<HuaweiApiException>().having((e) => e.code, 'code', '108006')));
+      }
+      expect(logins, 1);
+    });
+
     test('secondary cells are read by position', () {
       final c = HuaweiController.parseSecCells('640704,N77,100MHz,364,-87dBm,-10dB,-64dBm,20dB;', nr: true).single;
       expect((c.bandLabel, c.dlBwMhz, c.pci, c.arfcn, c.rsrp, c.sinr), ('n77', 100, '364', '640704', '-87dBm', '20dB'));
@@ -514,6 +543,28 @@ void main() {
       answer = (_) => '3';
       await expectLater(zte().connect(), throwsA(isA<ZteException>()));
       expect(posts, hasLength(1));
+    });
+
+    test('a password that stops working is not sent again with every refresh', () async {
+      answer = (_) => '3';
+      fields.addAll({'loginfo': '', 'lte_rsrp': '', 'Z5g_rsrp': ''});
+      final router = zte();
+      for (var i = 0; i < 5; i++) {
+        await expectLater(router.getSignal(), throwsA(isA<ZteException>()));
+      }
+      expect(posts, hasLength(1));
+    });
+
+    test('a 4G-only lock also lifts an earlier 5G lock', () async {
+      fields.addAll({'lte_band_lock': '0x5', 'nr5g_nsa_band_lock': '78'});
+      await zte().applyBands(lteHex: '5');
+      expect(posts.last['goformId'], 'WAN_PERFORM_NR5G_BAND_LOCK');
+      expect(posts.last['nr5g_band_mask'], ZteController.allNrBands);
+
+      posts.clear();
+      fields['nr5g_nsa_band_lock'] = '';
+      await zte().applyBands(lteHex: '5');
+      expect(posts.map((p) => p['goformId']), ['SET_BEARER_PREFERENCE', 'BAND_SELECT']);
     });
 
     test('hex cell id and PCI become decimal, and the real SINR fields are read', () async {

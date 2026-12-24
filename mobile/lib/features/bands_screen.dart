@@ -100,16 +100,20 @@ class BandsScreen extends ConsumerWidget {
                   runSpacing: 8,
                   children: networkModesCatalog.map((m) {
                     final on = st.networkMode == m.code;
-                    return GestureDetector(
-                      onTap: () => ctrl.setNetworkMode(m.code),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                        decoration: BoxDecoration(
-                          color: on ? MawjaColors.accentBlue.withValues(alpha: 0.22) : MawjaColors.well,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: on ? MawjaColors.primary : MawjaColors.hairline),
+                    return Semantics(
+                      button: true,
+                      selected: on,
+                      child: GestureDetector(
+                        onTap: () => ctrl.setNetworkMode(m.code),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                          decoration: BoxDecoration(
+                            color: on ? MawjaColors.accentBlue.withValues(alpha: 0.22) : MawjaColors.well,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: on ? MawjaColors.primary : MawjaColors.hairline),
+                          ),
+                          child: Text(t(m.labelKey), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                         ),
-                        child: Text(t(m.labelKey), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                       ),
                     );
                   }).toList(),

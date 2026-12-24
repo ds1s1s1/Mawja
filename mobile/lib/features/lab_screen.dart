@@ -170,8 +170,14 @@ class LabScreen extends ConsumerWidget {
                 if (st.stunNat != null) ...[
                   const SizedBox(height: 8),
                   Text(
-                    '${st.stunNat!.natType} (${st.stunNat!.publicIpMasked})',
-                    style: TextStyle(fontSize: 12, color: st.stunNat!.cgnatDetected ? MawjaColors.warn : MawjaColors.endc),
+                    [
+                      t(st.stunNat!.natType),
+                      if (st.stunNat!.publicIpMasked.isNotEmpty) '\u2066(${st.stunNat!.publicIpMasked})\u2069',
+                    ].join(' '),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: st.stunNat!.ok && !st.stunNat!.cgnatDetected ? MawjaColors.endc : MawjaColors.warn,
+                    ),
                   ),
                 ],
                 const Divider(height: 22),

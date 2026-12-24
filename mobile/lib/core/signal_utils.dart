@@ -3,6 +3,12 @@ library;
 
 import 'dart:io';
 
+/// An Arabic keyboard may type ١٩٢.١٦٨.١.١, which is not an address to anything else.
+String plainDigits(String text) => text.replaceAllMapped(
+      RegExp('[٠-٩]'),
+      (m) => '${m[0]!.codeUnitAt(0) - 0x660}',
+    );
+
 /// Parses a signed integer or decimal RF reading like `-86dBm` or `-11.5dB`.
 double? parseDbNum(Object? raw) {
   if (raw == null) return null;

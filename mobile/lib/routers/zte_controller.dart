@@ -163,8 +163,12 @@ class ZteController implements RouterController {
     throw ZteException('${data['goformId']} was rejected by the router (result: ${result.isEmpty ? 'none' : result})');
   }
 
+  final _latch = LoginLatch();
+
   @override
-  Future<void> connect() async {
+  Future<void> connect() => _latch.run(_login, isRefusal: (e) => e is ZteException);
+
+  Future<void> _login() async {
     _cookie = '';
     var ld = '';
     for (final scheme in const ['http', 'https']) {
@@ -285,14 +289,19 @@ class ZteController implements RouterController {
       'is_lte_band': '1',
       'lte_band_mask': lteAuto ? allLteBandsMask : '0x${clean.toLowerCase()}',
     });
-    // Plain "auto" also has to clear an earlier 5G lock.
-    if (nrBands.isNotEmpty || lteAuto) {
+    // "Auto" and a 4G-only lock also have to clear an earlier 5G lock.
+    if (nrBands.isNotEmpty || lteAuto || await _hasNrLock()) {
       await _write({
         'goformId': 'WAN_PERFORM_NR5G_BAND_LOCK',
         'nr5g_band_mask': nrBands.isEmpty ? allNrBands : nrBands.join(','),
       });
     }
     return true;
+  }
+
+  Future<bool> _hasNrLock() async {
+    final locked = (await getBandLock())?.nrBands ?? const [];
+    return locked.isNotEmpty && locked.length < allNrBands.split(',').length;
   }
 
   /// Firmwares differ in what they report. Without an LTE lock field this returns null,

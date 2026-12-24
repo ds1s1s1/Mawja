@@ -74,22 +74,26 @@ class CompactLangPill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: AppLanguage.values.map((lang) {
           final active = lang == selected;
-          return GestureDetector(
-            onTap: () => onSelect(lang),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              padding: const EdgeInsets.symmetric(horizontal: 9),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: active ? MawjaColors.accentBlue : Colors.transparent,
-                borderRadius: BorderRadius.circular(7),
-              ),
-              child: Text(
-                lang.shortLabel,
-                style: MawjaTypography.mono.copyWith(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: active ? Colors.white : MawjaColors.textMuted,
+          return Semantics(
+            button: true,
+            selected: active,
+            child: GestureDetector(
+              onTap: () => onSelect(lang),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding: const EdgeInsets.symmetric(horizontal: 9),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: active ? MawjaColors.accentBlue : Colors.transparent,
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                child: Text(
+                  lang.shortLabel,
+                  style: MawjaTypography.mono.copyWith(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: active ? Colors.white : MawjaColors.textMuted,
+                  ),
                 ),
               ),
             ),
@@ -123,54 +127,58 @@ class BandTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = _tierColor;
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedScale(
-        scale: selected ? 1.0 : 0.985,
-        duration: const Duration(milliseconds: 140),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          constraints: const BoxConstraints(minHeight: 50, minWidth: 66),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: selected ? accent.withValues(alpha: 0.16) : MawjaColors.well,
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(
-              color: selected ? accent.withValues(alpha: 0.85) : MawjaColors.hairline,
-              width: selected ? 1.4 : 1.0,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedScale(
+          scale: selected ? 1.0 : 0.985,
+          duration: const Duration(milliseconds: 140),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            constraints: const BoxConstraints(minHeight: 50, minWidth: 66),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: selected ? accent.withValues(alpha: 0.16) : MawjaColors.well,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(
+                color: selected ? accent.withValues(alpha: 0.85) : MawjaColors.hairline,
+                width: selected ? 1.4 : 1.0,
+              ),
             ),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    meta.label,
-                    style: MawjaTypography.mono.copyWith(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: selected ? Colors.white : MawjaColors.textPrimary,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 2),
-              Text(
-                meta.freqMhz,
-                style: MawjaTypography.mono.copyWith(
-                  fontSize: 10,
-                  color: selected ? accent : MawjaColors.textMuted,
+                    const SizedBox(width: 5),
+                    Text(
+                      meta.label,
+                      style: MawjaTypography.mono.copyWith(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: selected ? Colors.white : MawjaColors.textPrimary,
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
+                const SizedBox(height: 2),
+                Text(
+                  meta.freqMhz,
+                  style: MawjaTypography.mono.copyWith(
+                    fontSize: 10,
+                    color: selected ? accent : MawjaColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

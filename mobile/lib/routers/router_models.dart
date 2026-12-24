@@ -178,6 +178,22 @@ abstract class RouterController {
   Future<void> close();
 }
 
+/// Remembers that the router refused the password. Every refresh would otherwise log in again with it,
+/// and a few of those lock the account. A new controller, made by pressing Connect, starts fresh.
+class LoginLatch {
+  Object? _refusal;
+
+  Future<void> run(Future<void> Function() login, {required bool Function(Object error) isRefusal}) async {
+    if (_refusal case final refusal?) throw refusal;
+    try {
+      await login();
+    } catch (e) {
+      if (isRefusal(e)) _refusal = e;
+      rethrow;
+    }
+  }
+}
+
 /// Switches mobile data off, waits, then on again. The "on" half always runs, with retries:
 /// an error in between must not leave the house without internet.
 Future<void> toggleMobileData({

@@ -7,6 +7,11 @@ import 'package:mawja_mobile/core/lan_http_client.dart';
 import 'package:mawja_mobile/core/signal_utils.dart';
 
 void main() {
+  test('an address typed on an Arabic keyboard is read as numbers', () {
+    expect(plainDigits('١٩٢.١٦٨.٨.١'), '192.168.8.1');
+    expect(plainDigits('router.lan'), 'router.lan');
+  });
+
   group('Core utils', () {
     test('parseDbNum preserves decimal precision', () {
       expect(parseDbNum('-86dBm'), -86.0);

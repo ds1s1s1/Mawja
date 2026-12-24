@@ -273,8 +273,14 @@ class TpLinkController implements RouterController {
     _authorized = true;
   }
 
+  final _latch = LoginLatch();
+
+  // Without a code it was not the password: the router was restarting or answered something else.
   @override
-  Future<void> connect() async {
+  Future<void> connect() =>
+      _latch.run(_login, isRefusal: (e) => e is TpLinkAuthException && e.code.isNotEmpty);
+
+  Future<void> _login() async {
     _cookie = '';
     _token = '';
     _authorized = false;

@@ -105,6 +105,17 @@ class MawjaStrings {
     'ping_matrix': {AppLanguage.ar: 'مصفوفة بينق الألعاب (الشرق الأوسط وأوروبا)', AppLanguage.en: 'Gaming Ping Matrix', AppLanguage.es: 'Matriz Ping Gaming'},
     'run_matrix': {AppLanguage.ar: 'قياس السيرفرات', AppLanguage.en: 'Ping All', AppLanguage.es: 'Medir todo'},
     'cgnat_title': {AppLanguage.ar: 'كاشف CGNAT (STUN)', AppLanguage.en: 'CGNAT Detector (STUN)', AppLanguage.es: 'Detector CGNAT'},
+    'nat_symmetric': {
+      AppLanguage.ar: 'متماثل: مزوّدك يضعك خلف CGNAT',
+      AppLanguage.en: 'Symmetric: your provider puts you behind CGNAT',
+      AppLanguage.es: 'Simétrico: tu operador usa CGNAT',
+    },
+    'nat_cone': {AppLanguage.ar: 'مفتوح (Cone)', AppLanguage.en: 'Open (cone)', AppLanguage.es: 'Abierto (cone)'},
+    'nat_unreachable': {
+      AppLanguage.ar: 'لم يرد خادم الفحص. حاول مرة أخرى.',
+      AppLanguage.en: 'The test server did not answer. Try again.',
+      AppLanguage.es: 'El servidor de prueba no respondió. Inténtalo de nuevo.',
+    },
     'check_cgnat': {AppLanguage.ar: 'فحص CGNAT', AppLanguage.en: 'Check CGNAT', AppLanguage.es: 'Detectar'},
     'dns_bench': {AppLanguage.ar: 'قياس DNS الحقيقي (UDP)', AppLanguage.en: 'Live UDP DNS Benchmark', AppLanguage.es: 'Prueba DNS UDP'},
     'run_dns': {AppLanguage.ar: 'فحص DNS', AppLanguage.en: 'Test DNS', AppLanguage.es: 'Probar DNS'},

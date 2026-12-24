@@ -22,6 +22,8 @@ class StunNatResult {
   });
 
   final bool ok;
+
+  /// Key of a text in i18n.dart.
   final String natType;
   final bool cgnatDetected;
   final String publicIpMasked;
@@ -154,13 +156,13 @@ class NetworkLabService {
     final r1 = await _queryStunServer('stun.l.google.com', 19302);
     final r2 = await _queryStunServer('stun.cloudflare.com', 3478);
     if (r1 == null && r2 == null) {
-      return const StunNatResult(ok: false, natType: 'STUN unreachable', cgnatDetected: false);
+      return const StunNatResult(ok: false, natType: 'nat_unreachable', cgnatDetected: false);
     }
     if (r1 != null && r2 != null) {
       final symmetric = r1.port != r2.port || r1.ip != r2.ip;
       return StunNatResult(
         ok: true,
-        natType: symmetric ? 'Symmetric (ISP CGNAT Detected)' : 'Cone NAT (Consistent Mapping)',
+        natType: symmetric ? 'nat_symmetric' : 'nat_cone',
         cgnatDetected: symmetric,
         publicIpMasked: maskPublicIp(r1.ip),
         ports: [r1.port, r2.port],
@@ -169,7 +171,7 @@ class NetworkLabService {
     final only = r1 ?? r2!;
     return StunNatResult(
       ok: true,
-      natType: 'Cone NAT (Single STUN)',
+      natType: 'nat_cone',
       cgnatDetected: false,
       publicIpMasked: maskPublicIp(only.ip),
       ports: [only.port],

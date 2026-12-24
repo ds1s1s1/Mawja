@@ -576,7 +576,8 @@ class MawjaController extends Notifier<MawjaAppState> {
   Future<void> connect(String ip, String password) async {
     final model = state.selectedModel;
     if (state.connecting || model == null) return;
-    final cleanIp = ip.trim().isNotEmpty ? ip.trim() : model.defaultIp;
+    final typedIp = plainDigits(ip.trim());
+    final cleanIp = typedIp.isNotEmpty ? typedIp : model.defaultIp;
     state = state.copyWith(connecting: true, clearError: true);
     _log('Connecting to ${model.name} ($cleanIp)...');
     RouterController? ctrl;
@@ -1011,7 +1012,7 @@ class MawjaController extends Notifier<MawjaAppState> {
   Future<void> runStunCgnat() => _job(() async {
         final res = await _lab.detectStunNat();
         state = state.copyWith(stunNat: res);
-        _log('STUN NAT: ${res.natType}');
+        _log('STUN NAT: ${MawjaStrings.of(AppLanguage.en, res.natType)}');
       });
 
   Future<void> runDnsBench(String routerIp) =>

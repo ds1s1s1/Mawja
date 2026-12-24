@@ -8,6 +8,7 @@ import 'package:mawja_mobile/core/theme.dart';
 import 'package:mawja_mobile/main.dart';
 import 'package:mawja_mobile/services/signal_history.dart';
 import 'package:mawja_mobile/state/mawja_controller.dart';
+import 'package:mawja_mobile/ui/widgets/custom_controls.dart';
 import 'package:mawja_mobile/ui/widgets/signal_history_chart.dart';
 
 import 'fake_router.dart';
@@ -132,6 +133,43 @@ void main() {
     expect(axisFor(10, 10), (lo: 10.0, hi: 12.0, step: 2.0));
     final wide = axisFor(-140, 30);
     expect((wide.hi - wide.lo) / wide.step, lessThanOrEqualTo(4));
+  });
+
+  testWidgets('screen readers hear which band is chosen', (tester) async {
+    tester.view
+      ..physicalSize = const Size(800, 2000)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final handle = tester.ensureSemantics();
+    FlutterSecureStorage.setMockInitialValues({});
+    silencePlugins();
+    final router = FakeRouter();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [routerFactoryProvider.overrideWithValue((m, ip, pw) => router)],
+        child: const MawjaMobileApp(),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 1600));
+    await tester.pumpAndSettle();
+    final container = ProviderScope.containerOf(tester.element(find.byType(MawjaHomeShell)));
+    final ctrl = container.read(mawjaControllerProvider.notifier)..setModel(supportedRouterModels.first);
+    await ctrl.connect('192.168.1.1', 'pw');
+    ctrl
+      ..toggleBand4g(3)
+      ..setTab(1);
+    await tester.pump(); // starts the fade between tabs
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    final tiles = find.byType(BandTile);
+    final chosen = [for (final e in tiles.evaluate()) (e.widget as BandTile).selected];
+    expect(chosen, containsAll([true, false]));
+    for (var i = 0; i < chosen.length; i++) {
+      expect(tester.getSemantics(tiles.at(i)), isSemantics(isButton: true, isSelected: chosen[i], hasTapAction: true));
+    }
+    handle.dispose();
+    await ctrl.disconnect();
+    await tester.pumpAndSettle();
   });
 
   for (final lang in AppLanguage.values) {

@@ -271,8 +271,13 @@ class HuaweiController implements RouterController {
     );
   }
 
+  final _latch = LoginLatch();
+
   @override
-  Future<void> connect() async {
+  Future<void> connect() =>
+      _latch.run(_login, isRefusal: (e) => e is HuaweiApiException && authRejectCodes.contains(e.code));
+
+  Future<void> _login() async {
     _cookie = '';
     await _loadTokens();
     final stateLogin = _tryFlatXml(await _get(_uri('user/state-login')));
