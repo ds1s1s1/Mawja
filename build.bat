@@ -3,7 +3,7 @@ rem Builds React UI (ui/ -> ds1_router_lock/web_dist) and standalone portable di
 setlocal
 cd /d "%~dp0"
 
-set "PYTHON_EXE=py -3"
+if not defined PYTHON_EXE set "PYTHON_EXE=py -3"
 set "WORKPATH=build"
 
 rem The author's machine keeps the venv, temp files and caches on another drive
@@ -15,7 +15,7 @@ if exist "A:\DevStack\venvs\ds1-router-lock\Scripts\python.exe" (
   set "npm_config_cache=A:\DevStack\tmp\npm-cache"
   set "WORKPATH=A:\DevStack\tmp\pyinstaller-build"
 ) else (
-  py -3 -m pip install -q -r requirements.txt pyinstaller || exit /b 1
+  %PYTHON_EXE% -m pip install -q -r requirements.txt pyinstaller || exit /b 1
 )
 
 if not exist "%WORKPATH%" mkdir "%WORKPATH%"

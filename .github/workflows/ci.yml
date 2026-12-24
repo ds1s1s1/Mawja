@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Tests
@@ -47,6 +50,35 @@ jobs:
 
       - name: Typecheck and build
         run: npm run build
+
+      - name: Test the telemetry worker
+        run: node --test ../workers/telemetry-ingest/worker.test.mjs
+
+  exe:
+    name: Windows app
+    runs-on: windows-latest
+    env:
+      PYTHON_EXE: python
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Build
+        shell: cmd
+        run: build.bat
+
+      - name: Check that it was built
+        run: if ((Get-Item dist\Mawja.exe).Length -lt 5MB) { throw 'Mawja.exe is too small' }
 
   mobile:
     name: Mobile app
