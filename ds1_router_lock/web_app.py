@@ -5,6 +5,7 @@ import io
 import os
 import pathlib
 import sys
+from ctypes import wintypes
 
 # Windowed PyInstaller builds have no stdout/stderr, and speedtest-cli needs them just to be imported.
 sys.stdout = sys.stdout or io.StringIO()
@@ -49,6 +50,24 @@ def _show_native_error(title, message):
         print(f'{title}: {message}', file=sys.stderr)
 
 
+def window_sizes(work_area):
+    """Starting and smallest size. A 1366x768 screen, or 1080p at 150%, has less room than the window would like."""
+    fit = lambda *wanted: tuple(min(size, room) for size, room in zip(wanted, work_area))
+    return fit(1240, 840), fit(1024, 720)
+
+
+def _work_area():
+    """Screen space without the taskbar, in the unscaled pixels pywebview takes."""
+    try:
+        user32, area = ctypes.windll.user32, wintypes.RECT()
+        if user32.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0):  # SPI_GETWORKAREA
+            scale = user32.GetDpiForSystem() / 96
+            return int((area.right - area.left) / scale), int((area.bottom - area.top) / scale)
+    except (AttributeError, OSError, ZeroDivisionError):
+        pass
+    return 1920, 1040
+
+
 def tray_labels():
     return [tr('Open Mawja'), tr('Reconnect to the tower'), tr('Exit')]
 
@@ -57,10 +76,12 @@ def connect_window(api, window, start_hidden):
     """Tray, notifications and close-to-tray for the main window."""
     api._attach_window(window)
     api._window_hidden = start_hidden
+    state = {'now': 'restored', 'big': False}
 
     def show():
         window.show()
-        window.restore()
+        if state['now'] == 'minimized':
+            (window.maximize if state['big'] else window.restore)()
         api._window_hidden = False
 
     def leave():
@@ -76,12 +97,16 @@ def connect_window(api, window, start_hidden):
             return False
         return True
 
-    def hidden(value):
-        api._window_hidden = value
+    def changed(now):
+        state['now'] = now
+        if now != 'minimized':
+            state['big'] = now == 'maximized'
+        api._window_hidden = now == 'minimized'
 
     window.events.closing += on_closing
-    window.events.minimized += lambda: hidden(True)
-    window.events.restored += lambda: hidden(False)
+    window.events.minimized += lambda: changed('minimized')
+    window.events.maximized += lambda: changed('maximized')
+    window.events.restored += lambda: changed('restored')
     window.events.closed += lambda: api._shutdown()
 
     actions = [show, lambda: api.reattach_wan(), leave]
@@ -129,16 +154,20 @@ def main():
     api = MawjaAPI(settings, start_background_loops=True)
     api._install_exception_hooks()
 
+    # Windows and shutil.which look for programs in the folder the app was started from, which is often Downloads
+    os.environ['NoDefaultCurrentDirectoryInExePath'] = '1'
+
     dev_url = os.environ.get('MAWJA_DEV_URL', '').strip()
     url = dev_url or str(index_path)
 
+    size, min_size = window_sizes(_work_area())
     window = webview.create_window(
         title=f'{APP_NAME} {__version__}',
         url=url,
         js_api=api,
-        width=1240,
-        height=840,
-        min_size=(1024, 720),
+        width=size[0],
+        height=size[1],
+        min_size=min_size,
         background_color='#060A12',
         text_select=True,
         hidden=start_hidden,
