@@ -1,6 +1,7 @@
 """The app must not leave the house without internet, or the router locked out, when something fails half way."""
 
 import time
+import traceback
 import unittest
 from unittest import mock
 
@@ -111,8 +112,12 @@ class LockoutTests(unittest.TestCase):
         client.connect()
         with self.assertRaises(hw.HuaweiAuthError):
             client.wait_for_attach(timeout=0.2, poll_interval=0)
-        with self.assertRaises(hw.HuaweiAuthError):
-            client.get_signal()
+        depths = []
+        for _ in range(5):
+            with self.assertRaises(hw.HuaweiAuthError) as refused:
+                client.get_signal()
+            depths.append(len(traceback.extract_tb(refused.exception.__traceback__)))
+        self.assertEqual(len(set(depths)), 1, 'the kept error must not grow while polling')
         self.assertEqual(len(logins), 2, 'one login to connect and one refused one, never more')
 
     def test_a_locked_tplink_router_is_not_asked_again_under_another_name(self):

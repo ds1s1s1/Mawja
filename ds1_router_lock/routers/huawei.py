@@ -432,7 +432,7 @@ class HuaweiController:
         if not HUAWEI_AVAILABLE and self._connection_factory is None:
             raise HuaweiError('huawei-lte-api is not installed.')
         if self._login_refused:
-            raise self._login_refused
+            raise self._login_refused.with_traceback(None)  # reused, so its traceback must not grow with every poll
         ensure_safe_huawei_logging()
         self._close_unlocked()
         url = f'http://{self.ip}/'
