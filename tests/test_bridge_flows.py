@@ -572,6 +572,8 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(api.set_quota('٥٠٠٫٥', '١٥')['data']['quota_gb'], 500.5)
         for unclear in ('inf', '1,000', 'lots'):
             self.assertFalse(api.set_quota(unclear, 1)['ok'], unclear)
+        for day in (0, 29, 31):
+            self.assertFalse(api.set_quota(500, day)['ok'], day)
 
     def test_a_wrong_address_is_explained_in_plain_words(self):
         page = b'<html>printer</html>'

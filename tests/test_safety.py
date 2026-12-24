@@ -115,6 +115,25 @@ class LockoutTests(unittest.TestCase):
             client.get_signal()
         self.assertEqual(len(logins), 2, 'one login to connect and one refused one, never more')
 
+    def test_a_locked_tplink_router_is_not_asked_again_under_another_name(self):
+        for code, names in (('71235', ['user']), ('71233', ['user', 'admin'])):
+            with self.subTest(code=code):
+                asked = []
+
+                class Client:
+                    def __init__(self, _url, _password, username, **_kw):
+                        self.username = username
+
+                    def authorize(self):
+                        asked.append(self.username)
+                        raise RuntimeError(f'Login failed, code {code}')
+
+                client = tp.TPLinkController('192.168.1.1', 'pw')
+                with mock.patch.object(client, '_ex_clients', return_value=[('A', Client), ('B', Client)]), \
+                        mock.patch.object(tp, '_harden_router_encryption'), self.assertRaises(tp.TPLinkAuthError):
+                    client.get_signal()
+                self.assertEqual(asked, names)
+
 
 class ZTELockTests(unittest.TestCase):
     def test_a_4g_only_lock_removes_an_earlier_5g_lock(self):
