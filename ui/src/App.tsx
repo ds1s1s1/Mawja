@@ -246,6 +246,9 @@ export function App() {
           setActiveProfile(p.active_profile);
           break;
         }
+        case 'watchdogs':
+          setWatchdogs((prev) => ({ ...prev, ...(payload as Partial<WatchdogsState>) }));
+          break;
         case 'native_scan':
           setNativeScan(payload as NativeScanResult);
           break;

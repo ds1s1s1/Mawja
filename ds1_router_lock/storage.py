@@ -142,7 +142,7 @@ def load_profiles():
 
 def save_profiles(profiles):
     data = {}
-    for name, p in profiles.items():
+    for name, p in list(profiles.items()):
         data[name] = {
             'model': p.get('model', ''),
             'ip': p.get('ip', ''),
@@ -181,4 +181,4 @@ def load_settings():
 
 
 def save_settings(settings):
-    return _write_json(SETTINGS_FILE, settings)
+    return _write_json(SETTINGS_FILE, dict(settings))  # other threads may add a key while this writes

@@ -47,7 +47,9 @@ from .services.watchdogs import snapshot_band_state, verify_or_revert_band_lock
 from .services.windows_net import apply_windows_dns as win_apply_windows_dns, system_exe
 from .signal_utils import band_mask, describe_tower, local_ip_towards, parse_db_num
 from .storage import load_profiles, load_settings, save_profiles, save_settings
-from .telemetry import TelemetryClient, build_telemetry_payload, format_exception_traceback
+from .telemetry import (
+    TelemetryClient, build_telemetry_payload, format_exception_traceback, redact_sensitive_text,
+)
 
 MAX_LOG_LINES = 500
 GUARD_DEFAULTS = {
@@ -373,6 +375,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
 
         # Antenna alignment state
         self._alignment_active = False
+        self._alignment_run = None
         self._peak_rsrp = -140
         self._peak_sinr = -30
         self._base_rsrp = None
@@ -632,6 +635,9 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
     def _save_settings(self):
         with self._settings_lock:
             save_settings(self._settings)
+
+    def _emit_watchdogs(self):
+        self._emit('watchdogs', {**self._guard_state(), 'auto_pin': self._auto_pin})
 
     def _save_setting(self, name, value):
         self._settings[name] = value
@@ -1059,7 +1065,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             f"Sector     : Cell: (hidden) | PCI: {sig.get('pci', '--')} | EARFCN: {sig.get('earfcn', '--')}\n"
             f"Congestion : {sig.get('distance', '--')} — {sig.get('congestion', '--')}\n"
             '-----------------------------------------------\n'
-            f'{recent}\n'
+            f'{redact_sensitive_text(recent)}\n'
         )
         copied = _copy_to_windows_clipboard(report)
         self._append_log(tr("Diagnostics copied. Paste them into the issue page that just opened, and remove anything you don't want to share."))
@@ -1121,6 +1127,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         saved = self._profiles.get(self._active_profile_name, {})
         self._saved_sim_pin = saved.get('sim_pin', '')
         self._auto_pin = bool(saved.get('auto_pin', False))
+        self._emit_watchdogs()
         self._last_seen = {}
         self._nr_seen = False
 
@@ -2269,6 +2276,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         elif key != 'ping_limit_ms':
             return _err(f'Unknown watchdog: {key}')
         self._save_setting('guards', self._guard_state())
+        self._emit_watchdogs()
         return _ok({'name': key, 'enabled': flag, 'ping_limit_ms': self._ping_limit_ms})
 
     def _apply_antenna(self, key):
@@ -2308,15 +2316,16 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             return _err(tr('Connect to the router first.'))
         self._alignment_active = want
         if want:
+            self._alignment_run = run = object()
             self._peak_rsrp = -140
             self._peak_sinr = -30
             self._base_rsrp = None
             self._base_sinr = None
-            threading.Thread(target=self._alignment_worker, daemon=True).start()
+            threading.Thread(target=self._alignment_worker, args=(run,), daemon=True).start()
         return _ok({'active': self._alignment_active, 'sound': self._alignment_sound})
 
-    def _alignment_worker(self):
-        while self._alignment_active and self._active_engine and not self._closed:
+    def _alignment_worker(self, run=None):
+        while self._alignment_run is run and self._alignment_active and self._active_engine and not self._closed:
             try:
                 s = self._read_unified_signal()
                 r4 = parse_db_num(s['rsrp_str'])
@@ -2358,6 +2367,8 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             except Exception:
                 pass
             time.sleep(1.0)
+        if self._alignment_run is not run:
+            return  # switched off and on again: a newer reader has taken over
         self._alignment_active = False
         self._emit('alignment', {'active': False})
 
@@ -2649,6 +2660,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         # Do not spend another try on the next reconnect
         self._auto_pin = False
         self._save_pin_settings(auto_pin=False)
+        self._emit_watchdogs()
         self._notify(tr('Auto unlock failed: {error}', error=reason), 'error')
 
     def _send_pin(self, code):

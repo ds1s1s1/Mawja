@@ -519,6 +519,41 @@ class FlowTests(unittest.TestCase):
                 self.assertIsNone(api._active_engine)
                 self.assertFalse(api._want_link)
 
+    def test_the_window_hears_about_guards_the_app_switches_itself(self):
+        api = self.connected()
+        api._advisor_action = ('gaming_stabilize', '80000')
+        api.execute_advisor_autofix()
+        self.assertTrue(self.got('watchdogs')[-1]['ping_guard'])
+        api._auto_pin, api._saved_sim_pin, api._active_engine = True, '1234', 'huawei'
+        with mock.patch.object(api, '_read_sim_state_tuple', return_value=('260', '3', '10')), \
+                mock.patch.object(bridge, '_interpret_sim_state', return_value=('pin', '', '')), \
+                mock.patch.object(api, '_send_pin', return_value=False):
+            api._auto_unlock_pin_if_needed()
+        self.assertFalse(self.got('watchdogs')[-1]['auto_pin'])
+
+    def test_switching_alignment_off_and_on_leaves_one_reader(self):
+        api = self.connected()
+        with mock.patch.object(bridge.time, 'sleep', side_effect=lambda _s: threading.Event().wait(0.02)):
+            for _ in range(4):
+                api.toggle_alignment_mode(True)
+                api.toggle_alignment_mode(False)
+            api.toggle_alignment_mode(True)
+            threading.Event().wait(0.3)
+            alive = [t for t in threading.enumerate() if '_alignment_worker' in t.name]
+            self.assertEqual(len(alive), 1)
+            self.assertTrue(api._alignment_active)
+            api.toggle_alignment_mode(False)
+            alive[0].join(5)
+        self.assertEqual(self.got('alignment')[-1], {'active': False})
+
+    def test_the_copied_report_holds_no_private_details(self):
+        api = self.connected()
+        api._append_log(r'Saved to C:\Users\Ali Saleh\Desktop\history.csv, IMEI: 123456789012345, public 203.0.113.7')
+        with mock.patch.object(bridge, '_copy_to_windows_clipboard', return_value=True):
+            report = api.copy_diagnostic_report()['data']['report']
+        for part in ('Ali', 'Saleh', '123456789012345', '203.0.113.7'):
+            self.assertNotIn(part, report)
+
     def test_stop_trying_wins_over_a_login_in_progress(self):
         api = self.connected()
         api._drop_link('gone')
