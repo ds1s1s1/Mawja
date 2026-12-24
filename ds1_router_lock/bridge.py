@@ -45,7 +45,7 @@ from .services.diagnostics import (
 from .services.ping import LoadedPing, ping_stats
 from .services.watchdogs import snapshot_band_state, verify_or_revert_band_lock
 from .services.windows_net import apply_windows_dns as win_apply_windows_dns, system_exe
-from .signal_utils import band_mask, describe_tower, local_ip_towards, parse_db_num
+from .signal_utils import band_mask, describe_tower, local_ip_towards, parse_db_num, plain_digits
 from .storage import load_profiles, load_settings, save_profiles, save_settings
 from .telemetry import (
     TelemetryClient, build_telemetry_payload, format_exception_traceback, redact_sensitive_text,
@@ -885,7 +885,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         clean_name = str(name or '').strip()
         if not clean_name:
             return _err(tr('Name for this router profile:'))
-        clean_ip = str(ip or '').strip().replace('http://', '').replace('https://', '').strip('/')
+        clean_ip = plain_digits(ip).replace('http://', '').replace('https://', '').strip('/')
         # Fields the form does not send keep what this profile already had
         kept = self._profiles.get(clean_name, {})
         self._profiles[clean_name] = {
@@ -1097,7 +1097,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         return self._connect(model, ip, password, profile_name)
 
     def _connect(self, model, ip, password, profile_name=None, keep_trying=False):
-        clean_ip = str(ip or '').strip().replace('http://', '').replace('https://', '').strip('/')
+        clean_ip = plain_digits(ip).replace('http://', '').replace('https://', '').strip('/')
         clean_pwd = str(password or '').strip()
         model_name = str(model or '').strip()
         profile = ROUTER_MODELS.get(model_name)
@@ -2021,9 +2021,9 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             msg = tr('Cell lock is disabled on TP-Link NX600 firmware (INCLUDE_LTE_CELL_LOCK=0) and is not supported.')
             self._append_log(msg)
             return _err(msg)
-        p_str = str(pci or '').strip()
-        e_str = str(earfcn or '').strip()
-        if enable and not (p_str.isdigit() and e_str.isdigit()):
+        p_str = plain_digits(pci)
+        e_str = plain_digits(earfcn)
+        if enable and not (p_str.isdecimal() and e_str.isdecimal()):
             msg = tr('Enter the PCI and EARFCN first, or press "Use current cell".')
             self._append_log(msg)
             return _err(msg)
@@ -2709,8 +2709,8 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             msg = tr('SIM PIN/PUK changes are not supported on TP-Link yet (read-only SIM status only).')
             self._append_log(msg)
             return _err(msg)
-        code = str(pin or '').strip()
-        if not code.isdigit() or not 4 <= len(code) <= 8:
+        code = plain_digits(pin)
+        if not code.isdecimal() or not 4 <= len(code) <= 8:
             return _err(tr('Enter a valid PIN (4 to 8 digits).'))
 
         def _task():
@@ -2747,11 +2747,11 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
             msg = tr('SIM PIN/PUK changes are not supported on TP-Link yet (read-only SIM status only).')
             self._append_log(msg)
             return _err(msg)
-        puk_s = str(puk or '').strip()
-        pin_s = str(new_pin or '').strip()
-        if not puk_s.isdigit() or len(puk_s) != 8:
+        puk_s = plain_digits(puk)
+        pin_s = plain_digits(new_pin)
+        if not puk_s.isdecimal() or len(puk_s) != 8:
             return _err(tr('The PUK must be 8 digits.'))
-        if not pin_s.isdigit() or not 4 <= len(pin_s) <= 8:
+        if not pin_s.isdecimal() or not 4 <= len(pin_s) <= 8:
             return _err(tr('Enter a valid new PIN (4 to 8 digits).'))
 
         def _task():
@@ -2797,7 +2797,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
     def send_sms(self, phone, body):
         if not self._active_engine:
             return _err(tr('Connect to the router first.'))
-        to_str = str(phone or '').strip()
+        to_str = plain_digits(phone)
         msg_str = str(body or '').strip()
         if not to_str or not msg_str:
             return _err(tr('Type a phone number and a message.'))

@@ -554,6 +554,22 @@ class FlowTests(unittest.TestCase):
         for part in ('Ali', 'Saleh', '123456789012345', '203.0.113.7'):
             self.assertNotIn(part, report)
 
+    def test_digits_from_an_arabic_keyboard_reach_the_router_as_plain_ones(self):
+        api = self.connected()
+        api._active_engine, api._huawei_client = 'huawei', mock.Mock()
+        api._client.apply_cell_lock.return_value = {'endpoint': 'x'}
+        with mock.patch.object(bridge.time, 'sleep'):
+            api.enter_pin('١٢٣٤')
+            api.enter_puk('١٢٣٤٥٦٧٨', '٤٣٢١')
+            api.apply_cell_lock('١٤٢', '١٦٥٠', True)
+        api._client.enter_pin.assert_called_once_with('1234')
+        self.assertIn(mock.call('12345678', '4321'), [mock.call(*c.args) for c in api._client.enter_puk.call_args_list])
+        self.assertEqual(api._client.apply_cell_lock.call_args.args, ('142', '1650'))
+        self.assertFalse(api.enter_pin('12²4')['ok'])
+        self.assertEqual(api.set_quota('٥٠٠٫٥', '١٥')['data']['quota_gb'], 500.5)
+        for unclear in ('inf', '1,000', 'lots'):
+            self.assertFalse(api.set_quota(unclear, 1)['ok'], unclear)
+
     def test_stop_trying_wins_over_a_login_in_progress(self):
         api = self.connected()
         api._drop_link('gone')

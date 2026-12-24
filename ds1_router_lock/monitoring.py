@@ -341,7 +341,10 @@ class MonitoringMixin:
 
     def set_quota(self, gigabytes=0, reset_day=1):
         try:
-            quota, day = max(0.0, float(gigabytes or 0)), int(reset_day)
+            quota = max(0.0, float(str(gigabytes or 0).replace('٫', '.')))
+            day = int(reset_day)
+            if quota > 1e9:
+                raise ValueError(quota)
         except (TypeError, ValueError):
             return _failed(tr('Enter a number of gigabytes.'))
         if not 1 <= day <= 28:

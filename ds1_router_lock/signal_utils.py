@@ -11,6 +11,11 @@ from .i18n import tr
 AUTO_MASKS = ('AUTO', '7FFFFFFFFFFFFFFF', '0XA3E2AB0908DF')
 
 
+def plain_digits(text):
+    """An Arabic keyboard may type ١٢٣٤. A SIM or router counts that as a wrong PIN, so send 1234."""
+    return ''.join(str(int(c)) if c.isdecimal() else c for c in str(text or '').strip())
+
+
 def parse_db_num(value):
     """'-97dBm' -> -97, '-11.5dB' -> -11.5. Returns -999 when there is no number."""
     if not value:
