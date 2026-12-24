@@ -12,11 +12,11 @@ Reusable runbook for triaging open `auto-triage` telemetry issues and preparing 
 
 1. **Discover open triage issues:**
    ```powershell
-   gh issue list --repo ds1s1s1/ds1-router-lock --state open --label auto-triage --json number,title,url,createdAt
+   gh issue list --repo ds1s1s1/Mawja --state open --label auto-triage --json number,title,url,createdAt
    ```
 2. **Inspect one issue (`<N>`):**
    ```powershell
-   gh issue view <N> --repo ds1s1s1/ds1-router-lock --json number,title,body,labels,comments
+   gh issue view <N> --repo ds1s1s1/Mawja --json number,title,body,labels,comments
    ```
    Extract only the allowlisted telemetry fields (`router_family`, `router_model`, `error_code`, `exception_type`, `sanitized_traceback`, `capability_summary`, `fingerprint`).
 3. **Create an isolated fix branch:**
@@ -41,6 +41,6 @@ Reusable runbook for triaging open `auto-triage` telemetry issues and preparing 
    git add -A
    git commit -m "fix: resolve issue #<N> (<short summary>)"
    git push -u origin fix/issue-<N>
-   gh pr create --draft --repo ds1s1s1/ds1-router-lock --title "fix: <short summary> (#<N>)" --body "Fixes #<N>\n\n- Root cause: ...\n- Regression test: ...\n- Offline unittest suite verified."
-   gh issue edit <N> --repo ds1s1s1/ds1-router-lock --remove-label auto-triage --add-label triage-pr-ready
+   gh pr create --draft --repo ds1s1s1/Mawja --title "fix: <short summary> (#<N>)" --body "Fixes #<N>\n\n- Root cause: ...\n- Regression test: ...\n- Offline unittest suite verified."
+   gh issue edit <N> --repo ds1s1s1/Mawja --remove-label auto-triage --add-label triage-pr-ready
    ```

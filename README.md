@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ds1s1s1/ds1-router-lock/releases/latest">Download</a> ·
+  <a href="https://github.com/ds1s1s1/Mawja/releases/latest">Download</a> ·
   <a href="#installation">Install</a> ·
   <a href="#features">Features</a> ·
   <a href="#supported-routers">Supported routers</a> ·
@@ -16,10 +16,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ds1s1s1/ds1-router-lock/actions/workflows/ci.yml"><img alt="ci" src="https://img.shields.io/github/actions/workflow/status/ds1s1s1/ds1-router-lock/ci.yml?branch=main&label=ci&logo=github"></a>
-  <a href="https://github.com/ds1s1s1/ds1-router-lock/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/ds1s1s1/ds1-router-lock?label=release&color=orange"></a>
-  <a href="https://github.com/ds1s1s1/ds1-router-lock/releases"><img alt="downloads" src="https://img.shields.io/github/downloads/ds1s1s1/ds1-router-lock/total?label=downloads&color=brightgreen"></a>
-  <a href="LICENSE"><img alt="license" src="https://img.shields.io/github/license/ds1s1s1/ds1-router-lock?color=green"></a>
+  <a href="https://github.com/ds1s1s1/Mawja/actions/workflows/ci.yml"><img alt="ci" src="https://img.shields.io/github/actions/workflow/status/ds1s1s1/Mawja/ci.yml?branch=main&label=ci&logo=github"></a>
+  <a href="https://github.com/ds1s1s1/Mawja/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/ds1s1s1/Mawja?label=release&color=orange"></a>
+  <a href="https://github.com/ds1s1s1/Mawja/releases"><img alt="downloads" src="https://img.shields.io/github/downloads/ds1s1s1/Mawja/total?label=downloads&color=brightgreen"></a>
+  <a href="LICENSE"><img alt="license" src="https://img.shields.io/github/license/ds1s1s1/Mawja?color=green"></a>
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white">
   <img alt="languages" src="https://img.shields.io/badge/languages-English%20%7C%20العربية%20%7C%20Español-8b5cf6">
@@ -84,7 +84,7 @@ Not every feature is available on every model, and the app hides or disables wha
 | Native band scan, CA test | yes | no | no |
 | Cell lock | no | if the firmware allows it | yes |
 | USSD | no | yes | no |
-| SIM PIN/PUK, DMZ/UPnP | no | yes | no |
+| SIM PIN/PUK, DMZ/UPnP | no | yes | yes |
 
 On Huawei and Brovi the app asks the router which kind of lock its firmware has. Newer firmware can lock 4G bands, 5G bands and cells. Older firmware can lock 4G bands only, and the app tells you when 5G bands were left out.
 
@@ -94,7 +94,7 @@ The Huawei and ZTE parts follow the public protocol work of other projects and h
 
 ### Download (Standalone Portable `.exe`)
 
-1. Get `Mawja.exe` from the [latest release](https://github.com/ds1s1s1/ds1-router-lock/releases/latest).
+1. Get `Mawja.exe` from the [latest release](https://github.com/ds1s1s1/Mawja/releases/latest).
 2. Run it. It is a single file and there is nothing to install.
 
 The Android app is `Mawja.apk` in the same release. Android asks you to allow installing apps from outside the store the first time.
@@ -107,8 +107,8 @@ The Android app is `Mawja.apk` in the same release. Android asks you to allow in
 Requires Python 3.10 or newer and Node.js 20 or newer (for the interface).
 
 ```sh
-git clone https://github.com/ds1s1s1/ds1-router-lock
-cd ds1-router-lock
+git clone https://github.com/ds1s1s1/Mawja
+cd Mawja
 py -m pip install -r requirements.txt
 cd ui
 npm ci
@@ -171,7 +171,7 @@ In <code>%APPDATA%\Mawja</code>. Profiles and settings from the old <code>%APPDA
 <details>
 <summary><b>What does the app send over the internet?</b></summary>
 <br>
-It talks to your router on your own network. Speed tests and ping checks contact public servers (Cloudflare and Google, for example), and once at startup it asks GitHub whether there is a newer version, which you can turn off in <b>Settings</b>. Crash reports are off unless you turn them on.
+It talks to your router on your own network. Speed tests and ping checks contact public servers (Cloudflare and Google, for example). While you are connected, a few bytes go to Cloudflare's 1.1.1.1 every second or two to keep carrier aggregation active. That is about 16 MB a day, and you can turn it off in <b>Guards & antenna</b>. Once at startup it asks GitHub whether there is a newer version, which you can also turn off in <b>Settings</b>. Crash reports are off unless you turn them on.
 </details>
 
 <details>

@@ -12,7 +12,7 @@ Privacy-safe HTTPS ingest endpoint (`POST /report`) that validates strict allowl
 
 ## Setup & Deployment
 
-1. Create a fine-grained GitHub Personal Access Token scoped **only** to `ds1s1s1/ds1-router-lock` with **Issues: Read and write** permission.
+1. Create a fine-grained GitHub Personal Access Token scoped **only** to `ds1s1s1/Mawja` with **Issues: Read and write** permission.
 2. Ensure the `auto-triage` and `triage-pr-ready` labels exist in the repository.
 3. Upload the secret and deploy from `workers/telemetry-ingest/`:
 

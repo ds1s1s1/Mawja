@@ -3,7 +3,7 @@
 from .i18n import tr_noop
 
 APP_NAME = 'Mawja'
-REPO_URL = 'https://github.com/ds1s1s1/ds1-router-lock'
+REPO_URL = 'https://github.com/ds1s1s1/Mawja'
 ISSUES_URL = REPO_URL + '/issues/new'
 # Optional HTTPS ingest endpoint for opt-in crash/diagnostic telemetry.
 # Overridable via DS1_TELEMETRY_URL; empty string disables sending cleanly.

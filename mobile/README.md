@@ -38,7 +38,7 @@ Mawja was tested on Saudi networks only, so the presets may not suit other carri
 
 ## Privacy
 
-Router passwords, settings and signal history stay in the encrypted storage of the phone and are not included in Android backups. The network tests contact public servers (speed test, DNS, STUN). Nothing else leaves your home network.
+Router passwords, settings and signal history stay in the encrypted storage of the phone and are not included in Android backups. The network tests contact public servers (speed test, DNS, STUN), and so does CA Keepalive if you turn it on. Nothing else leaves your home network.
 
 ## Build
 

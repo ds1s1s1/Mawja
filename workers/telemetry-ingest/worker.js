@@ -1,10 +1,10 @@
 /**
  * Cloudflare Worker: Privacy-safe crash & diagnostic telemetry ingest
- * -> GitHub Issues deduplication for ds1s1s1/ds1-router-lock.
+ * -> GitHub Issues deduplication for ds1s1s1/Mawja.
  *
  * Environment bindings:
  *   env.GITHUB_TOKEN  (Wrangler secret — fine-grained PAT with Issues: Read & Write)
- *   env.GITHUB_REPO   (var, default "ds1s1s1/ds1-router-lock")
+ *   env.GITHUB_REPO   (var, default "ds1s1s1/Mawja")
  */
 
 const MAX_BODY_BYTES = 16 * 1024; // 16 KB
@@ -301,7 +301,7 @@ export default {
     if (!env || !env.GITHUB_TOKEN) {
       return jsonResponse({ error: 'Server telemetry ingest is not configured' }, 503);
     }
-    const repo = (env.GITHUB_REPO || 'ds1s1s1/ds1-router-lock').trim();
+    const repo = (env.GITHUB_REPO || 'ds1s1s1/Mawja').trim();
 
     try {
       const result = await createOrCommentIssue(repo, checked.payload, env.GITHUB_TOKEN);
