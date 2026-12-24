@@ -41,11 +41,12 @@ export function LogDrawer({ open, onToggle, logs, onClear, onCopy, t }: LogDrawe
   }, [logs.length, open, filter]);
 
   return (
-    <section className="instrument-card rounded-xl overflow-hidden flex flex-col shrink-0">
+    <section className="instrument-card rounded-xl overflow-hidden flex flex-col shrink-0 short:sticky short:bottom-2 short:z-20">
       <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#080D18]/90 border-b border-[#1B2840]/80">
         <button
           type="button"
           onClick={onToggle}
+          aria-expanded={open}
           className="flex items-center gap-2 text-xs font-medium text-slate-300 hover:text-slate-100 cursor-pointer"
         >
           <Terminal className="w-3.5 h-3.5 text-cyan-400" />
@@ -70,6 +71,7 @@ export function LogDrawer({ open, onToggle, logs, onClear, onCopy, t }: LogDrawe
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
                 placeholder={t('Filter logs...')}
+                aria-label={t('Filter logs...')}
                 className="h-6 w-36 rounded-md bg-[#060A12] border border-[#1B2840] ps-6 pe-2 text-[11px] text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/60"
               />
             </div>
@@ -111,7 +113,7 @@ export function LogDrawer({ open, onToggle, logs, onClear, onCopy, t }: LogDrawe
                 const isWarn = !isErr && /warn|not supported|guarded|تحذير|غير مدعوم|aviso/i.test(entry.text);
                 const isOk = !isErr && !isWarn && /connected|locked|applied|sent|active|✓|بنجاح|تم/i.test(entry.text);
                 return (
-                  <div key={entry.id} dir="ltr" className="flex items-start gap-2 break-words">
+                  <div key={entry.id} className="flex items-start gap-2 break-words">
                     <span className="rf-num text-slate-600 shrink-0 select-none">[{entry.ts}]</span>
                     <span
                       className={
@@ -124,7 +126,7 @@ export function LogDrawer({ open, onToggle, logs, onClear, onCopy, t }: LogDrawe
                               : 'text-slate-300'
                       }
                     >
-                      {entry.text}
+                      <bdi>{entry.text}</bdi>
                     </span>
                   </div>
                 );
@@ -140,11 +142,12 @@ export function LogDrawer({ open, onToggle, logs, onClear, onCopy, t }: LogDrawe
 interface ToastStackProps {
   toasts: ToastItem[];
   onDismiss: (id: number) => void;
+  t: (key: string) => string;
 }
 
-export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
+export function ToastStack({ toasts, onDismiss, t }: ToastStackProps) {
   return (
-    <div className="fixed bottom-14 end-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm">
+    <div role="status" className="fixed bottom-14 end-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm">
       <AnimatePresence>
         {toasts.map((toast) => {
           const palette =
@@ -187,7 +190,7 @@ export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
                 type="button"
                 onClick={() => onDismiss(toast.id)}
                 className="text-slate-400 hover:text-slate-200 p-0.5 cursor-pointer"
-                aria-label="Dismiss"
+                aria-label={t('Dismiss')}
               >
                 <X className="w-3.5 h-3.5" />
               </button>

@@ -1,8 +1,11 @@
 @import "tailwindcss";
 
+/* A small or zoomed screen: the page scrolls as a whole, or nothing would be left for the open tab */
+@custom-variant short (@media (max-height: 640px));
+
 @theme {
   --font-sans: "IBM Plex Sans Arabic", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Mono", "Consolas", ui-monospace, SFMono-Regular, monospace;
+  --font-mono: "JetBrains Mono", "IBM Plex Sans Arabic", "Cascadia Mono", "Consolas", ui-monospace, SFMono-Regular, monospace;
   --color-obsidian: #090C11;
   --color-surface: #0F141D;
   --color-well: #141B27;

@@ -86,7 +86,7 @@ export interface TabWorkspaceProps {
     loadHistory: (hours: number) => Promise<HistoryData | null>;
     exportHistory: () => void;
     clearHistory: () => Promise<HistoryData | null>;
-    setQuota: (gigabytes: number, resetDay: number) => Promise<boolean>;
+    setQuota: (gigabytes: string, resetDay: string) => Promise<boolean>;
     setDesktopOption: (name: DesktopOption, enabled: boolean) => void;
     setLiveInterval: (seconds: number) => void;
     saveSchedule: (items: Array<Partial<ScheduleItem>>) => void;
@@ -168,9 +168,9 @@ export function TabWorkspace(props: TabWorkspaceProps) {
   const [pingServer, setPingServer] = useState(watchdogs.ping_server_label || boot.ping_servers[0]?.label || '');
 
   return (
-    <section className="instrument-card rounded-2xl flex flex-col flex-1 min-h-0 overflow-hidden">
+    <section className="instrument-card rounded-2xl flex flex-col flex-1 min-h-0 overflow-hidden short:basis-auto short:shrink-0 short:overflow-visible">
       <nav
-        className="flex items-center gap-1 p-1.5 bg-[#090C11] border-b border-white/10 overflow-x-auto shrink-0"
+        className="flex items-center gap-1 p-1.5 bg-[#090C11] border-b border-white/10 overflow-x-auto max-lg:flex-wrap shrink-0"
         role="tablist"
       >
         {TABS.map(({ key, labelKey, icon: Icon, shortcut }) => {
@@ -204,7 +204,7 @@ export function TabWorkspace(props: TabWorkspaceProps) {
         })}
       </nav>
 
-      <div className="flex-1 min-h-0 overflow-y-auto p-2.5 xl:p-3">
+      <div className="flex-1 min-h-0 overflow-y-auto short:overflow-visible p-2.5 xl:p-3">
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}

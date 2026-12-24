@@ -174,6 +174,7 @@ export function BandsTab({
                   key={b.num}
                   type="button"
                   onClick={() => toggleBand(sel4g, setSel4g, b.num)}
+                  aria-pressed={active}
                   className={`rounded-lg px-2 py-1.5 border text-center transition-[background-color,border-color,color,transform] cursor-pointer active:scale-[0.97] ${
                     active ? TIER_ACTIVE[b.tier] : 'bg-[#0B1220] border-white/10 text-slate-300 hover:border-slate-600'
                   }`}
@@ -203,6 +204,7 @@ export function BandsTab({
                     key={b.num}
                     type="button"
                     onClick={() => toggleBand(sel5g, setSel5g, b.num)}
+                    aria-pressed={active}
                     className={`rounded-lg px-2 py-1.5 border text-center transition-[background-color,border-color,color,transform] cursor-pointer active:scale-[0.97] ${
                       active ? TIER_ACTIVE[b.tier] : 'bg-[#0B1220] border-white/10 text-slate-300 hover:border-slate-600'
                     }`}
@@ -298,8 +300,9 @@ export function BandsTab({
         <div className="lg:col-span-6 instrument-well rounded-xl p-3 flex flex-col gap-2">
           <div className="flex flex-wrap items-end gap-2">
             <div className="flex-1 min-w-[180px] flex flex-col gap-1">
-              <label className="text-[11px] text-slate-400">{t('Preset:')}</label>
+              <label htmlFor="preset" className="text-[11px] text-slate-400">{t('Preset:')}</label>
               <select
+                id="preset"
                 value={selectedPresetIdx}
                 onChange={(e) => {
                   const idx = Number(e.target.value);
@@ -317,8 +320,9 @@ export function BandsTab({
               </select>
             </div>
             <div className="w-36 flex flex-col gap-1">
-              <label className="text-[11px] text-slate-400">{t('Network mode:')}</label>
+              <label htmlFor="network-mode" className="text-[11px] text-slate-400">{t('Network mode:')}</label>
               <select
+                id="network-mode"
                 value={netMode}
                 onChange={(e) => setNetMode(e.target.value)}
                 className="h-8 rounded-lg bg-[#0B1220] border border-white/10 px-2.5 text-xs text-slate-100 cursor-pointer"
@@ -418,7 +422,7 @@ export function BandsTab({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-2 min-[1180px]:grid-cols-4 gap-1.5">
             <button
               type="button"
               disabled={!connected || busy || !caps.native_band_scan}

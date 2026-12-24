@@ -159,6 +159,7 @@ export function GamingSimTab({
           <div className="flex items-center gap-1.5">
             <select
               value={dnsIdx}
+              aria-label="DNS"
               onChange={(e) => setDnsIdx(Number(e.target.value))}
               className="h-8 flex-1 min-w-0 rounded-lg bg-[#090C11] border border-white/10 px-2 text-xs text-slate-100 cursor-pointer"
             >
@@ -215,6 +216,7 @@ export function GamingSimTab({
               value={pinInput}
               onChange={(e) => setPinInput(e.target.value)}
               placeholder="PIN"
+              aria-label="PIN"
               disabled={!caps.sim_pin_write}
               dir="ltr"
               className="rf-num h-7 w-16 rounded-md bg-[#090C11] border border-white/10 px-1.5 text-[11px] text-center text-slate-100 disabled:opacity-35"
@@ -232,6 +234,7 @@ export function GamingSimTab({
               value={pukInput}
               onChange={(e) => setPukInput(e.target.value)}
               placeholder={t('PUK (8 digits)')}
+              aria-label={t('PUK (8 digits)')}
               disabled={!caps.sim_pin_write}
               dir="auto"
               className="h-7 w-28 flex-1 min-w-[104px] rounded-md bg-[#090C11] border border-white/10 px-2 text-[11px] text-center text-slate-100 disabled:opacity-35"
@@ -241,6 +244,7 @@ export function GamingSimTab({
               value={newPinInput}
               onChange={(e) => setNewPinInput(e.target.value)}
               placeholder={t('New PIN:')}
+              aria-label={t('New PIN:')}
               disabled={!caps.sim_pin_write}
               dir="auto"
               className="h-7 w-24 min-w-[84px] rounded-md bg-[#090C11] border border-white/10 px-2 text-[11px] text-center text-slate-100 disabled:opacity-35"
@@ -284,6 +288,7 @@ export function GamingSimTab({
             value={smsTo}
             onChange={(e) => setSmsTo(e.target.value)}
             placeholder="900"
+            aria-label={t('Send to')}
             dir="ltr"
             disabled={!caps.sms_send}
             className="rf-num h-8 w-20 rounded-lg bg-[#090C11] border border-white/10 px-2 text-xs text-center text-slate-100 disabled:opacity-35"
@@ -293,6 +298,7 @@ export function GamingSimTab({
             value={smsBody}
             onChange={(e) => setSmsBody(e.target.value)}
             placeholder={t('Message...')}
+            aria-label={t('Message...')}
             disabled={!caps.sms_send}
             className="h-8 flex-1 min-w-[110px] rounded-lg bg-[#090C11] border border-white/10 px-2.5 text-xs text-slate-100 disabled:opacity-35"
           />

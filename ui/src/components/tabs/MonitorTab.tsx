@@ -21,7 +21,7 @@ interface MonitorTabProps {
     loadHistory: (hours: number) => Promise<HistoryData | null>;
     exportHistory: () => void;
     clearHistory: () => Promise<HistoryData | null>;
-    setQuota: (gigabytes: number, resetDay: number) => Promise<boolean>;
+    setQuota: (gigabytes: string, resetDay: string) => Promise<boolean>;
   };
   t: Translate;
 }
@@ -307,7 +307,7 @@ export function MonitorTab({ connection, actions, t }: MonitorTabProps) {
             className="mt-auto flex flex-wrap items-end gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              void actions.setQuota(Number(quota) || 0, Number(resetDay) || 1).then((saved) => saved && reload());
+              void actions.setQuota(quota.trim() || '0', resetDay.trim() || '1').then((saved) => saved && reload());
             }}
           >
             <label className="flex flex-col gap-1 text-[11px] text-slate-400">

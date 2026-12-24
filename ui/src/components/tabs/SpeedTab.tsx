@@ -208,6 +208,7 @@ export function SpeedTab({
             <div className="flex items-center gap-1.5 min-w-0 flex-1 justify-end">
               <select
                 value={benchProfile}
+                aria-label={t('Preset Benchmark')}
                 onChange={(e) => setBenchProfile(e.target.value as 'balanced' | 'gaming' | 'download')}
                 className="h-7 rounded-md bg-[#0B1220] border border-white/10 px-1.5 text-[11px] text-slate-200 cursor-pointer"
               >
@@ -217,6 +218,7 @@ export function SpeedTab({
               </select>
               <select
                 value={pingServer}
+                aria-label={t('Ping server')}
                 dir="ltr"
                 onChange={(e) => {
                   setPingServer(e.target.value);

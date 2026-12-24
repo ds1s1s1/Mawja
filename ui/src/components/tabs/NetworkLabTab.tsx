@@ -31,6 +31,8 @@ interface NetworkLabTabProps {
   t: (key: string, vars?: Record<string, string | number>) => string;
 }
 
+const withCurrent = (options: string[], current: string) => (options.includes(current) ? options : [current, ...options]);
+
 export function NetworkLabTab({
   connection,
   task,
@@ -42,8 +44,11 @@ export function NetworkLabTab({
   actions,
   t,
 }: NetworkLabTabProps) {
-  const [bwChoice, setBwChoice] = useState(wifiHealth?.bandwidth || '80MHz');
-  const [chChoice, setChChoice] = useState(wifiHealth?.auto_channel ? 'Auto' : (wifiHealth?.channel || '44'));
+  // null: the user has not touched it, so it shows what the router uses and is not sent
+  const [bwChoice, setBwChoice] = useState<string | null>(null);
+  const [chChoice, setChChoice] = useState<string | null>(null);
+  const bandwidth = bwChoice ?? wifiHealth?.bandwidth ?? 'Auto';
+  const channel = chChoice ?? (wifiHealth && !wifiHealth.auto_channel ? wifiHealth.channel : 'Auto');
 
   const connected = connection.connected;
   const caps = connection.capabilities;
@@ -297,30 +302,35 @@ export function NetworkLabTab({
             />
           </div>
           <select
-            value={bwChoice}
+            value={bandwidth}
+            aria-label={t('Width')}
             onChange={(e) => setBwChoice(e.target.value)}
             disabled={!connected || !caps.wifi_5ghz}
             className="h-7 rounded-md bg-[#0F141D] border border-white/10 px-2 text-[11px] text-slate-200 disabled:opacity-35"
           >
-            <option value="Auto" className="bg-slate-950">Auto</option>
-            <option value="80MHz" className="bg-slate-950">80 MHz</option>
-            <option value="160MHz" className="bg-slate-950">160 MHz</option>
+            {withCurrent(['Auto', '80MHz', '160MHz'], bandwidth).map((v) => (
+              <option key={v} value={v} className="bg-slate-950">{v.replace('MHz', ' MHz')}</option>
+            ))}
           </select>
           <select
-            value={chChoice}
+            value={channel}
+            aria-label={t('Channel')}
             onChange={(e) => setChChoice(e.target.value)}
             disabled={!connected || !caps.wifi_5ghz}
             className="h-7 rounded-md bg-[#0F141D] border border-white/10 px-2 text-[11px] text-slate-200 disabled:opacity-35"
           >
-            <option value="Auto" className="bg-slate-950">Ch Auto</option>
-            <option value="36" className="bg-slate-950">Ch 36</option>
-            <option value="44" className="bg-slate-950">Ch 44</option>
-            <option value="149" className="bg-slate-950">Ch 149</option>
+            {withCurrent(['Auto', '36', '44', '149'], channel).map((v) => (
+              <option key={v} value={v} className="bg-slate-950">Ch {v}</option>
+            ))}
           </select>
           <button
             type="button"
-            disabled={!connected || !caps.wifi_5ghz}
-            onClick={() => actions.setWifi5ghzSettings(undefined, bwChoice, chChoice)}
+            disabled={!connected || !caps.wifi_5ghz || (bwChoice === null && chChoice === null)}
+            onClick={() => {
+              actions.setWifi5ghzSettings(undefined, bwChoice ?? undefined, chChoice ?? undefined);
+              setBwChoice(null);
+              setChChoice(null);
+            }}
             className="h-7 px-3 rounded-md bg-blue-600 hover:bg-blue-500 disabled:opacity-35 text-[11px] font-semibold text-white transition-colors cursor-pointer"
           >
             {t('Apply')}

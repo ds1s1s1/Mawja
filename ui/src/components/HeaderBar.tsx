@@ -268,6 +268,7 @@ export function HeaderBar({
                   key={opt.code}
                   type="button"
                   onClick={() => onChangeLang(opt.code)}
+                  aria-pressed={active}
                   className={`rf-num px-2 py-0.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
                     active ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'
                   }`}

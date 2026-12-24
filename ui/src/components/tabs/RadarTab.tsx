@@ -267,8 +267,9 @@ export function RadarTab({ connection, signal, task, towerRows, towerSummary, ac
 
           <div className="grid grid-cols-2 gap-2">
             <div className="flex flex-col gap-1">
-              <label className="rf-num text-[11px] text-slate-400">PCI</label>
+              <label htmlFor="cell-pci" className="rf-num text-[11px] text-slate-400">PCI</label>
               <input
+                id="cell-pci"
                 type="text"
                 value={pciInput}
                 onChange={(e) => setPciInput(e.target.value)}
@@ -278,8 +279,9 @@ export function RadarTab({ connection, signal, task, towerRows, towerSummary, ac
               />
             </div>
             <div className="flex flex-col gap-1">
-              <label className="rf-num text-[11px] text-slate-400">EARFCN</label>
+              <label htmlFor="cell-earfcn" className="rf-num text-[11px] text-slate-400">EARFCN</label>
               <input
+                id="cell-earfcn"
                 type="text"
                 value={earfcnInput}
                 onChange={(e) => setEarfcnInput(e.target.value)}

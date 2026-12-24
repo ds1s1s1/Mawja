@@ -121,8 +121,9 @@ export function GuardsTab({
           <div className="w-full text-xs font-medium text-amber-300">
             {t('Gateway hunter: reconnect until you get the ping you want')}
           </div>
-          <span className="text-[11px] text-slate-400">{t('Target ping below (ms):')}</span>
+          <label htmlFor="target-ping" className="text-[11px] text-slate-400">{t('Target ping below (ms):')}</label>
           <input
+            id="target-ping"
             inputMode="numeric"
             value={targetPing}
             onChange={(e) => setTargetPing(e.target.value)}

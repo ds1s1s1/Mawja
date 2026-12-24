@@ -486,11 +486,11 @@ export function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="relative h-full w-full flex flex-col bg-[#090C11] overflow-hidden">
+      <div className="relative h-full w-full flex flex-col bg-[#090C11] overflow-hidden short:overflow-y-auto">
         {/* Crisp 2px semantic link-state bar (no radial glow blobs) */}
         <div className={`h-[2px] w-full shrink-0 transition-colors duration-300 ${topBarClass}`} aria-hidden="true" />
 
-        <main className="relative z-10 flex-1 min-h-0 flex flex-col gap-2.5 p-3 max-w-[1600px] w-full mx-auto">
+        <main className="relative z-10 flex-1 min-h-0 short:flex-none short:min-h-full flex flex-col gap-2.5 p-3 max-w-[1600px] w-full mx-auto">
           <HeaderBar
             version={boot.version}
             demoMode={demoMode}
@@ -742,7 +742,7 @@ export function App() {
           />
         </main>
 
-        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+        <ToastStack toasts={toasts} onDismiss={dismissToast} t={t} />
       </div>
     </MotionConfig>
   );

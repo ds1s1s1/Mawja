@@ -979,8 +979,8 @@ export function installDevMockBridge(): PyWebViewApi {
       return api.get_history(24);
     },
     async set_quota(gb, day) {
-      quota = { gb, day };
-      return { ok: true, data: makeHistory(24, gb, day).usage, error: null };
+      quota = { gb: Number(gb), day: Number(day) };
+      return { ok: true, data: makeHistory(24, quota.gb, quota.day).usage, error: null };
     },
     async save_schedule(items) {
       schedule = items.map((s, i) => ({ id: `s${i}`, label: '', lte_hex: 'AUTO', mode: '00', nr_bands: [], ...s }) as ScheduleItem);

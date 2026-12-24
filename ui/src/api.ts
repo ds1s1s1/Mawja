@@ -72,7 +72,7 @@ export interface PyWebViewApi {
   get_history(hours: number): Promise<ApiResult<HistoryData>>;
   export_history(): Promise<ApiResult<{ saved: boolean; rows?: number; path?: string }>>;
   clear_history(): Promise<ApiResult<HistoryData>>;
-  set_quota(gigabytes: number, reset_day: number): Promise<ApiResult<UsageData>>;
+  set_quota(gigabytes: string, reset_day: string): Promise<ApiResult<UsageData>>;
   save_schedule(items: Array<Partial<ScheduleItem>>): Promise<ApiResult<{ schedule: ScheduleItem[] }>>;
   set_desktop_option(name: string, enabled: boolean): Promise<ApiResult<DesktopOptions>>;
   list_devices(): Promise<ApiResult<{ started: boolean }>>;

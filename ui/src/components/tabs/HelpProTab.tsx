@@ -142,6 +142,7 @@ export function HelpProTab({
                   value={sshUser}
                   onChange={(e) => setSshUser(e.target.value)}
                   placeholder="admin"
+                  aria-label={t('SSH user')}
                   dir="ltr"
                   className="rf-num h-7 w-24 rounded-md bg-[#090C11] border border-white/10 px-2 text-[11px] text-slate-100"
                 />
@@ -150,6 +151,7 @@ export function HelpProTab({
                   value={sshPwd}
                   onChange={(e) => setSshPwd(e.target.value)}
                   placeholder={t('SSH password (optional if key)')}
+                  aria-label={t('SSH password (optional if key)')}
                   dir="ltr"
                   className="rf-num h-7 flex-1 min-w-0 rounded-md bg-[#090C11] border border-white/10 px-2 text-[11px] text-slate-100"
                 />

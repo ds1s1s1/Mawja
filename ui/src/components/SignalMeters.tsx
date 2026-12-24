@@ -243,6 +243,7 @@ export function MultiMetricSparkline({ history, metric, onChangeMetric, t }: Mul
                 key={m}
                 type="button"
                 title={t(METRIC_CFG[m].labelKey)}
+                aria-pressed={on}
                 onClick={() => {
                   onChangeMetric(m);
                   setHoverIdx(null);
