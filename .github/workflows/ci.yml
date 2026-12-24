@@ -75,7 +75,7 @@ jobs:
 
       - name: Build
         shell: cmd
-        run: build.bat
+        run: .\build.bat
 
       - name: Check that it was built
         run: if ((Get-Item dist\Mawja.exe).Length -lt 5MB) { throw 'Mawja.exe is too small' }
