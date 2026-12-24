@@ -10,12 +10,13 @@ import logging
 import re
 import threading
 import time
+from xml.parsers.expat import ExpatError
 
 from ..cells import lte_frequency
 from ..constants import EXTRA_5G_BANDS, INDIVIDUAL_5G_BANDS
 from ..i18n import tr
 from ..signal_utils import band_mask, hex_to_band_numbers, parse_db_num
-from . import toggle_mobile_data
+from . import not_this_router, toggle_mobile_data
 
 try:
     from huawei_lte_api.Client import Client
@@ -456,6 +457,8 @@ class HuaweiController:
                     code=code, endpoint='user/login',
                 )
                 raise self._login_refused from e
+            if isinstance(e, (KeyError, ExpatError)):
+                raise HuaweiError(not_this_router('Huawei')) from e
             raise HuaweiError(f'Huawei connection failed: {e}', code=code, endpoint='user/login') from e
 
     def connect(self):

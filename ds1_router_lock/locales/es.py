@@ -461,6 +461,7 @@ STRINGS = {
     'Could not put the previous bands back: {error}': 'No se pudieron restaurar las bandas anteriores: {error}',
     'The router did not reconnect. See the log.': 'El router no se reconectó. Mira el registro.',
     '{host} is not answering. Check the address and the connection.': '{host} no responde. Revisa la dirección y la conexión.',
+    'The device at this address did not answer like a {brand} router. Check the model and the address.': 'El equipo en esta dirección no responde como un router {brand}. Revisa el modelo y la dirección.',
     'The router is not answering. Check the address and the connection.': 'El router no responde. Revisa la dirección y la conexión.',
     '5G guard: 5G did not come back, reconnecting...': 'Guardián 5G: el 5G no volvió, reconectando...',
     'Guard error: {error}': 'Error del guardián: {error}',

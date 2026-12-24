@@ -20,7 +20,7 @@ except ImportError:
 
 from ..i18n import tr
 from ..signal_utils import hex_to_band_numbers
-from . import toggle_mobile_data
+from . import not_this_router, toggle_mobile_data
 
 try:
     import tplinkrouterc6u
@@ -602,7 +602,11 @@ class TPLinkController:
                             tr('Could not log in to the TP-Link router ({url}): {error}',
                                url=url, error=cred_err)
                         ) from cred_err
+                    if 'rsa_key' in str(last_err) and 'ConnectionPool(' in str(last_err):
+                        break  # nothing answered the first request, which is the same for every client
 
+        if 'rsa_key' in str(last_err) and 'ConnectionPool(' not in str(last_err):
+            raise TPLinkError(not_this_router('TP-Link')) from last_err  # it has no login keys to give
         raise TPLinkError(tr('Could not log in to the TP-Link router ({url}): {error}',
                              url=self.host_url, error=last_err))
 

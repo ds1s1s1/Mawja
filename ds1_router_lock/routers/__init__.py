@@ -2,6 +2,12 @@
 
 import time
 
+from ..i18n import tr
+
+
+def not_this_router(brand):
+    return tr('The device at this address did not answer like a {brand} router. Check the model and the address.', brand=brand)
+
 
 def toggle_mobile_data(switch, wait_for_drop, fatal):
     """Mobile data off, then on. The "on" half always runs, with retries: an error in between must not

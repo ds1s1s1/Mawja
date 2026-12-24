@@ -2,12 +2,14 @@
 
 import io
 import json
+import socket
 import subprocess
 import sys
 import threading
 import time
 import unittest
 from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 import requests
@@ -75,6 +77,7 @@ class FakeTPLink:
 
 class FlowTests(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(bridge.set_language, 'en')  # the app takes the Windows language, other tests expect English
         self.events = []
         self.router = FakeTPLink()
         for name, value in (('_trigger_ca_burst', None), ('_flush_windows_dns', None)):
@@ -569,6 +572,40 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(api.set_quota('٥٠٠٫٥', '١٥')['data']['quota_gb'], 500.5)
         for unclear in ('inf', '1,000', 'lots'):
             self.assertFalse(api.set_quota(unclear, 1)['ok'], unclear)
+
+    def test_a_wrong_address_is_explained_in_plain_words(self):
+        page = b'<html>printer</html>'
+
+        class Printer(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(page)))
+                self.end_headers()
+                self.wfile.write(page)
+
+            do_POST = do_GET
+
+            def log_message(self, *_args):
+                pass
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Printer)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with socket.socket() as free:
+            free.bind(('127.0.0.1', 0))
+            closed = free.getsockname()[1]
+        started = time.monotonic()
+        for port, expected in ((closed, 'not answering'), (server.server_port, 'did not answer like')):
+            for model in ('Huawei H138-380 (CPE Pro 3 5G)', 'TP-Link Archer NX600 (5G)'):
+                with self.subTest(model=model, expected=expected):
+                    self.events.clear()
+                    self.make(settings={'language': 'en'}).connect(model, f'127.0.0.1:{port}', 'pw', 'x')
+                    message = self.got('toast')[-1]['message']
+                    self.assertIn(expected, message)
+                    for internal in ('ConnectionPool', 'WinError', 'rsa_key', "'token'"):
+                        self.assertNotIn(internal, message)
+        self.assertLess(time.monotonic() - started, 12)  # not once more for every TP-Link login variant
 
     def test_stop_trying_wins_over_a_login_in_progress(self):
         api = self.connected()

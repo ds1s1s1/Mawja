@@ -5,6 +5,7 @@ Spanish live in the locales package.
 """
 
 import ctypes
+import re
 from urllib.parse import urlsplit
 
 import requests
@@ -48,9 +49,12 @@ def tr(text, **values):
 
 def error_text(error):
     """What to tell the user about an exception. Network failures carry only library internals in their text."""
-    if not isinstance(error, (requests.ConnectionError, requests.Timeout, ConnectionError, TimeoutError)):
-        return str(error)
-    host = urlsplit(getattr(getattr(error, 'request', None), 'url', None) or '').hostname
+    text = str(error)
+    # The router libraries put the text of a network failure into errors of their own
+    wrapped = re.search(r"ConnectionPool\(host='([^']+)'", text)
+    if not wrapped and not isinstance(error, (requests.ConnectionError, requests.Timeout, ConnectionError, TimeoutError)):
+        return text
+    host = wrapped[1] if wrapped else urlsplit(getattr(getattr(error, 'request', None), 'url', None) or '').hostname
     if host:
         return tr('{host} is not answering. Check the address and the connection.', host=host)
     return tr('The router is not answering. Check the address and the connection.')

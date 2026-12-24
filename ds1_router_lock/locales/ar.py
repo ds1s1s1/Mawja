@@ -463,6 +463,7 @@ STRINGS = {
     'Could not put the previous bands back: {error}': 'ما قدرنا نرجّع الترددات السابقة: {error}',
     'The router did not reconnect. See the log.': 'الراوتر ما أعاد الاتصال. شوف السجل.',
     '{host} is not answering. Check the address and the connection.': 'ما فيه رد من {host}. تأكد من العنوان ومن الاتصال.',
+    'The device at this address did not answer like a {brand} router. Check the model and the address.': 'الجهاز على هذا العنوان لا يرد مثل راوتر {brand}. تأكد من الموديل والعنوان.',
     'The router is not answering. Check the address and the connection.': 'الراوتر ما يرد. تأكد من العنوان ومن الاتصال.',
     '5G guard: 5G did not come back, reconnecting...': 'حارس 5G: لم تعد شبكة 5G، جاري إعادة الاتصال...',
     'Guard error: {error}': 'خطأ في الحارس: {error}',

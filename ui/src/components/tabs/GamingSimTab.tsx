@@ -76,13 +76,13 @@ export function GamingSimTab({
           {natCgnat && (
             <div
               className={`rounded-lg border px-2.5 py-1.5 text-[11px] space-y-1 ${
-                natCgnat.cgnat_detected
+                natCgnat.cgnat_detected || !natCgnat.ok
                   ? 'bg-amber-500/10 border-amber-500/35 text-amber-200'
                   : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold">{natCgnat.nat_type}</span>
+                <span className="font-semibold">{t(natCgnat.nat_type)}</span>
                 <span className="rf-num text-[10px] text-slate-300">{natCgnat.public_ip_masked}</span>
               </div>
               {natCgnat.cgnat_detected && (
