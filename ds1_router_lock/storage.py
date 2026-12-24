@@ -78,7 +78,7 @@ def decrypt(value):
 def _read_json(path):
     try:
         with open(path, 'r', encoding='utf-8') as f:
-            return json.load(f)
+            return json.load(f, parse_constant=lambda _name: None)  # Infinity and NaN would break the window
     except (OSError, ValueError):
         return None
 
@@ -131,8 +131,8 @@ def load_profiles():
             if not isinstance(p, dict):
                 continue
             profiles[name] = {
-                'model': p.get('model', ''),
-                'ip': p.get('ip', ''),
+                'model': str(p.get('model') or ''),
+                'ip': str(p.get('ip') or ''),
                 'password': decrypt(p.get('password', '')),
                 'sim_pin': decrypt(p.get('sim_pin', '')),
                 'auto_pin': bool(p.get('auto_pin', False)),
@@ -153,11 +153,31 @@ def save_profiles(profiles):
     return _write_json(PROFILES_FILE, data)
 
 
+def _has(item, **types):
+    return isinstance(item, dict) and all(isinstance(item.get(name), kind) for name, kind in types.items())
+
+
+def _clean_settings(data):
+    """Leave out entries of the wrong shape: a damaged or hand-edited file must not stop the app from starting."""
+    lock = {'lte_hex': str, 'mode': str, 'nr_bands': list}
+    keep = {
+        'language': lambda v: v if isinstance(v, str) else None,
+        'last_profile': lambda v: v if isinstance(v, str) else None,
+        'last_locks': lambda v: {k: x for k, x in v.items() if _has(x, **lock)} if isinstance(v, dict) else None,
+        'guards': lambda v: {k: x for k, x in v.items() if isinstance(x, (int, float, str))} if isinstance(v, dict) else None,
+        'schedule': lambda v: [x for x in v if _has(x, id=str, time=str, days=list, action=str, **lock)] if isinstance(v, list) else None,
+        'quota_gb': lambda v: v if isinstance(v, (int, float)) else None,
+        'quota_day': lambda v: v if isinstance(v, int) else None,
+    }
+    cleaned = {name: keep[name](value) if name in keep else value for name, value in data.items()}
+    return {name: value for name, value in cleaned.items() if value is not None}
+
+
 def load_settings():
     data = _read_with_backup(SETTINGS_FILE)
     if data is None:
         data = _read_json(LEGACY_SETTINGS_FILE)
-    return data if isinstance(data, dict) else {}
+    return _clean_settings(data) if isinstance(data, dict) else {}
 
 
 def save_settings(settings):

@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import tempfile
@@ -75,6 +76,19 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(loaded_p['NX600']['sim_pin'], '4321')
         self.assertEqual(loaded_s.get('language'), 'ar')
         self.assertTrue(loaded_s.get('telemetry_enabled'))
+
+    def test_a_damaged_settings_file_keeps_its_good_parts(self):
+        lock = {'lte_hex': '80000', 'mode': '00', 'nr_bands': []}
+        rule = {'id': 'a', 'time': '08:00', 'days': [0], 'action': 'lock', **lock}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'settings.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('{"language": 5, "quota_gb": NaN, "quota_day": "x", "guards": [1], "tray": true,'
+                        f' "last_locks": {{"A": 5, "B": {json.dumps(lock)}}},'
+                        f' "schedule": [{{"id": 1}}, "x", {json.dumps(rule)}]}}')
+            with mock.patch.object(storage, 'SETTINGS_FILE', path):
+                loaded = storage.load_settings()
+        self.assertEqual(loaded, {'tray': True, 'last_locks': {'B': lock}, 'schedule': [rule]})
 
 
 if __name__ == '__main__':

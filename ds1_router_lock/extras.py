@@ -130,6 +130,11 @@ class ExtrasMixin:
 
     def _apply_backup(self, data):
         incoming = dict(data.get('settings') or {})
+        profiles = data.get('profiles') or {}
+        # Checked first, so that a damaged file changes nothing
+        if not (isinstance(profiles, dict) and all(isinstance(p, dict) for p in profiles.values())
+                and isinstance(incoming.get('guards') or {}, dict) and isinstance(incoming.get('custom_presets') or [], list)):
+            raise ValueError
         if 'schedule' in incoming:
             schedule = self.save_schedule(incoming.pop('schedule'))
             if not schedule['ok']:
@@ -148,10 +153,13 @@ class ExtrasMixin:
         for name in DESKTOP_OPTIONS:
             if name in incoming and name != 'start_with_windows':
                 self.set_desktop_option(name, incoming[name])
-        for name, p in (data.get('profiles') or {}).items():
+        for name, p in profiles.items():
             if p.get('model') in ROUTER_MODELS:
-                kept = self._profiles.get(name, {})
-                self._profiles[name] = {**kept, 'model': p['model'], 'ip': str(p.get('ip') or '')}
+                kept, address = self._profiles.get(name, {}), str(p.get('ip') or '')
+                # Someone else may have made the file: a saved password must not follow it to another address
+                if (kept.get('model'), kept.get('ip')) != (p['model'], address):
+                    kept = {}
+                self._profiles[name] = {**kept, 'model': p['model'], 'ip': address}
         self._save_profiles()
 
     # ---------------------------------------------------------------- updates

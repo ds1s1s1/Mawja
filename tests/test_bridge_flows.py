@@ -639,6 +639,38 @@ class FlowTests(unittest.TestCase):
                 with mock.patch.object(other, '_dialog', return_value=path):
                     self.assertFalse(other.import_backup()['ok'])
 
+    def restore(self, api, data):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'b.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({'app': 'Mawja', **data}, f)
+            with mock.patch.object(api, '_dialog', return_value=path):
+                return api.import_backup()
+
+    def test_a_backup_cannot_send_a_saved_password_to_another_address(self):
+        # A backup is a file people share. With auto connect on, the password would go out at the next start.
+        api = self.make()
+        model = 'TP-Link Archer NX600 (5G)'
+        api._profiles = {'Home': {'model': model, 'ip': '192.168.1.1', 'password': 'router-pw', 'sim_pin': '1234', 'auto_pin': True}}
+        self.assertTrue(self.restore(api, {'profiles': {'Home': {'model': model, 'ip': '192.168.1.1'}}})['ok'])
+        self.assertEqual(api._profiles['Home']['password'], 'router-pw')
+        self.assertTrue(self.restore(api, {'profiles': {'Home': {'model': model, 'ip': '203.0.113.9'}}})['ok'])
+        self.assertEqual(api._profiles['Home']['ip'], '203.0.113.9')
+        self.assertFalse(api._profiles['Home'].get('password'))
+        self.assertFalse(api._profiles['Home'].get('sim_pin'))
+
+    def test_a_damaged_backup_changes_nothing(self):
+        for broken in ({'profiles': ['x']}, {'profiles': {'Home': 'x'}}, {'settings': [1]}, {'settings': {'guards': [1]}},
+                       {'settings': {'custom_presets': 5}}, {'settings': {'schedule': 'x'}}):
+            with self.subTest(broken=broken):
+                api = self.make(settings={'language': 'en'})
+                before = json.dumps([api._settings, api._profiles])
+                good = {'settings': {'quota_gb': 77, 'language': 'es', **broken.get('settings', {})}} if isinstance(broken.get('settings', {}), dict) else broken
+                self.assertFalse(self.restore(api, {**good, **{k: v for k, v in broken.items() if k == 'profiles'}})['ok'])
+                self.assertEqual(json.dumps([api._settings, api._profiles]), before)
+
     def test_quota_warns_once_per_level(self):
         api = self.connected()
         api.set_quota(0.001, 1)
