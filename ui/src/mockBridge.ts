@@ -512,8 +512,8 @@ export function installDevMockBridge(): PyWebViewApi {
       const boot: BootstrapData = {
         app_name: 'Mawja',
         version: '7.0.0',
-        repo_url: 'https://github.com/ds1s1s1/ds1-router-lock',
-        issues_url: 'https://github.com/ds1s1s1/ds1-router-lock/issues/new',
+        repo_url: 'https://github.com/ds1s1s1/Mawja',
+        issues_url: 'https://github.com/ds1s1s1/Mawja/issues/new',
         language: lang,
         dir: lang === 'ar' ? 'rtl' : 'ltr',
         languages: { en: 'English', ar: 'العربية', es: 'Español' },

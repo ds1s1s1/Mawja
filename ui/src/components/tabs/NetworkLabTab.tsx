@@ -255,7 +255,7 @@ export function NetworkLabTab({
             <tbody className="divide-y divide-white/5 rf-num">
               {!wifiHealth || wifiHealth.clients.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-6 text-center font-sans text-slate-500">
+                  <td colSpan={5} dir="auto" className="py-6 text-center font-sans text-slate-500">
                     {t('Press Read 5 GHz Radio to inspect connected Wi-Fi clients.')}
                   </td>
                 </tr>

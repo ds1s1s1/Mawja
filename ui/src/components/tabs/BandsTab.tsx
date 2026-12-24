@@ -165,7 +165,7 @@ export function BandsTab({
 
         {/* 4G LTE Band Chips */}
         <div className="flex flex-col gap-1.5">
-          <span className="rf-num text-[11px] font-semibold text-sky-400">{t('4G (LTE):')}</span>
+          <span className="font-mono text-[11px] font-semibold text-sky-400">{t('4G (LTE):')}</span>
           <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
             {bands4g.map((b) => {
               const active = sel4g.includes(b.num);
@@ -194,7 +194,7 @@ export function BandsTab({
 
         {/* 5G NR Band Chips + Save/Lock */}
         <div className="flex flex-col gap-2">
-          <span className="rf-num text-[11px] font-semibold text-cyan-300">{t('5G (NR):')}</span>
+          <span className="font-mono text-[11px] font-semibold text-cyan-300">{t('5G (NR):')}</span>
           <div className="flex flex-wrap items-center gap-2">
             <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5 flex-1 min-w-[260px]">
               {bands5g.map((b) => {
