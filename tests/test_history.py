@@ -1,8 +1,10 @@
 import csv
 import os
+import sqlite3
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 from ds1_router_lock import cells
 from ds1_router_lock.services.history import KEEP_DAYS, History
@@ -61,6 +63,14 @@ class HistoryTests(unittest.TestCase):
         db.add_event('Home', 'outage', seconds=5)
         self.assertEqual(db.events('Home')[0]['seconds'], 5)
         self.assertTrue(any('.broken-' in n for n in os.listdir(self.tmp.name)))
+
+    def test_a_full_disk_does_not_set_a_good_history_aside(self):
+        self.db.add_event('Home', 'outage', seconds=5)
+        self.db.close()
+        with mock.patch.object(History, '_open', side_effect=sqlite3.OperationalError('database or disk is full')):
+            with self.assertRaises(sqlite3.OperationalError):
+                History(self.path)
+        self.assertEqual(self.open().events('Home')[0]['seconds'], 5)
 
     def test_cells_share_export_and_rename(self):
         for _ in range(3):

@@ -92,6 +92,16 @@ class TelemetryPayloadAndRedactionTests(unittest.TestCase):
         # HH:MM:SS timestamp must NOT be mistaken for IPv6
         self.assertIn('06:20:47', sanitized)
 
+    def test_no_form_of_a_user_folder_gets_through(self):
+        for path in (r'C:\Users\Ali Saleh\repo\ds1_router_lock\bridge.py', r'C:\Users\علي صالح\AppData\x.json',
+                     r'C:\\Users\\Ali Saleh\\AppData\\x.json', 'C:/Users/Ali Saleh/AppData/x.json',
+                     r'D:\Ali Saleh\ds1_router_lock\bridge.py', '/home/ali/x.json'):
+            for text in (f'  File "{path}", line 5, in go\n', f"PermissionError: [Errno 13] Permission denied: '{path}'"):
+                with self.subTest(text=text):
+                    cleaned = tel.sanitize_traceback(text)
+                    for part in ('Ali', 'ali', 'Saleh', 'علي', 'صالح'):
+                        self.assertNotIn(part, cleaned)
+
     def test_fingerprint_stability_across_user_paths(self):
         tb_a = (
             'Traceback (most recent call last):\n'

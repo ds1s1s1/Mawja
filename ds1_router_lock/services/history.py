@@ -48,6 +48,8 @@ class History:
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         try:
             self._db = self._open()
+        except sqlite3.OperationalError:
+            raise  # full disk or locked: nothing is wrong with the file itself
         except sqlite3.DatabaseError:
             # A damaged file must not stop the app. Keep it aside in case it can be repaired.
             os.replace(self.path, f'{self.path}.broken-{int(time.time())}')

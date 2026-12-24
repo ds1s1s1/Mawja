@@ -53,10 +53,11 @@ _DEFAULT_TIMEOUT_SEC = 5
 
 # Path normalization patterns (strip local usernames and repo roots)
 _PKG_PATH_RE = re.compile(
-    r'(?:[A-Za-z]:[\\/]|/)[^\s"\']*?[\\/](ds1_router_lock[\\/][^\s"\']+)',
+    r'(?:[A-Za-z]:[\\/]|/)[^"\'\r\n]*?[\\/](ds1_router_lock[\\/][^\s"\']+)',
     re.IGNORECASE,
 )
-_WIN_USER_PATH_RE = re.compile(r'[A-Za-z]:\\Users\\[^\\\s"\']+', re.IGNORECASE)
+# User names may hold spaces, and an exception text shows each backslash twice
+_WIN_USER_PATH_RE = re.compile(r'[A-Za-z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/)[^\\/:*?"<>|\r\n]+', re.IGNORECASE)
 _UNIX_USER_PATH_RE = re.compile(r'/(?:Users|home)/[^/\s"\']+', re.IGNORECASE)
 _ABS_FILE_LINE_RE = re.compile(r'File "([^"]+)"')
 _FRAME_RE = re.compile(r'File "([^"]+)", line \d+, in ([^\r\n]+)')
