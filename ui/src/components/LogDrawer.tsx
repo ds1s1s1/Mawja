@@ -114,7 +114,7 @@ export function LogDrawer({ open, onToggle, logs, onClear, onCopy, t }: LogDrawe
                 const isOk = !isErr && !isWarn && /connected|locked|applied|sent|active|✓|بنجاح|تم/i.test(entry.text);
                 return (
                   <div key={entry.id} className="flex items-start gap-2 break-words">
-                    <span className="rf-num text-slate-600 shrink-0 select-none">[{entry.ts}]</span>
+                    <span className="rf-num text-slate-500 shrink-0 select-none">[{entry.ts}]</span>
                     <span
                       className={
                         isErr

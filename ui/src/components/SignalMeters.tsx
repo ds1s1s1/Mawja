@@ -156,13 +156,13 @@ export function ArcSignalGauge({
         <div className="grid grid-cols-2 gap-1 xl:gap-1.5 pt-0.5">
           <div className="instrument-well rounded-md px-1.5 xl:px-2 py-1 min-w-0">
             <div className="rf-num text-[9px] text-slate-500 leading-none">SINR</div>
-            <div className={`rf-num text-[10px] xl:text-[11px] font-semibold mt-0.5 whitespace-nowrap ${active ? 'text-slate-100' : 'text-slate-600'}`}>
+            <div className={`rf-num text-[10px] xl:text-[11px] font-semibold mt-0.5 whitespace-nowrap ${active ? 'text-slate-100' : 'text-slate-500'}`}>
               {active ? sinr : '--'}
             </div>
           </div>
           <div className="instrument-well rounded-md px-1.5 xl:px-2 py-1 min-w-0">
             <div className="rf-num text-[9px] text-slate-500 leading-none">RSRQ</div>
-            <div className={`rf-num text-[10px] xl:text-[11px] font-semibold mt-0.5 whitespace-nowrap ${active ? 'text-slate-200' : 'text-slate-600'}`}>
+            <div className={`rf-num text-[10px] xl:text-[11px] font-semibold mt-0.5 whitespace-nowrap ${active ? 'text-slate-200' : 'text-slate-500'}`}>
               {active ? rsrq : '--'}
             </div>
           </div>

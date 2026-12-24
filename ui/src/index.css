@@ -4,6 +4,9 @@
 @custom-variant short (@media (max-height: 640px));
 
 @theme {
+  /* Tailwind's own steps are too dim for 10-12px text here: WCAG AA asks for 4.5:1 */
+  --color-slate-500: #8391A7;
+  --color-emerald-600: #058058;
   --font-sans: "IBM Plex Sans Arabic", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "IBM Plex Sans Arabic", "Cascadia Mono", "Consolas", ui-monospace, SFMono-Regular, monospace;
   --color-obsidian: #090C11;

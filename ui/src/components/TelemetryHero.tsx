@@ -274,7 +274,7 @@ export function TelemetryHero({
             <div className="rf-num flex items-center gap-1.5 bg-[#080D18] border border-[#1B2840] px-2.5 py-0.5 rounded-md">
               <ArrowDownUp className="w-3 h-3 text-cyan-400" />
               <span className="text-emerald-300 font-medium">{signal.rx_formatted}</span>
-              <span className="text-slate-600">/</span>
+              <span className="text-slate-500">/</span>
               <span className="text-sky-300 font-medium">{signal.tx_formatted || '0 B/s'}</span>
             </div>
           )}
