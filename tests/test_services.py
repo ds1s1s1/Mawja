@@ -108,6 +108,23 @@ qdisc fq_codel 0: dev ccmni1 root refcnt 2
         self.assertEqual(parsed['verdict'], 'router_healthy')
 
 
+    def ssh(self, **kwargs):
+        done = SimpleNamespace(returncode=0, stdout='===THERMAL===\nsoc:48000\n', stderr='')
+        with mock.patch.dict('sys.modules', paramiko=None), \
+                mock.patch.object(diagnostics.shutil, 'which', return_value='ssh.exe'), \
+                mock.patch.object(diagnostics.subprocess, 'run', return_value=done) as run:
+            diagnostics.read_ssh_hardware_health('192.0.2.1', **kwargs)
+        return run.call_args.args[0]
+
+    def test_an_ssh_user_name_cannot_become_an_ssh_option(self):
+        cmd = self.ssh(username='-oProxyCommand=calc')
+        self.assertEqual(cmd[cmd.index('--') + 1], '-oProxyCommand=calc@192.0.2.1')
+
+    def test_ssh_says_so_when_it_cannot_use_a_password(self):
+        with self.assertRaisesRegex(RuntimeError, 'with a key only'):
+            self.ssh(password='secret-pw')
+
+
 class ServicesWindowsNetAndWatchdogsTests(unittest.TestCase):
     def test_apply_windows_dns_never_disables_tcp_timestamps(self):
         cmds = []
@@ -121,6 +138,8 @@ class ServicesWindowsNetAndWatchdogsTests(unittest.TestCase):
         self.assertTrue(ok)
         joined = ' '.join(' '.join(c) for c in cmds).lower()
         self.assertNotIn('timestamps=disabled', joined)
+        for cmd in cmds:  # by bare name Windows would run a netsh.exe lying next to the app first
+            self.assertRegex(cmd[0].lower(), r'^[a-z]:\\.+\\system32\\\w+\.exe$')
         self.assertIn('autotuninglevel=normal', joined)
 
     def test_safe_lock_reverts_on_attach_failure_and_band_guard_detects_tplink_drift(self):

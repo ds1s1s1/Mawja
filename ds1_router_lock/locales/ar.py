@@ -416,6 +416,7 @@ STRINGS = {
     'Only TP-Link NX200 and NX600 routers have this setting.': 'هذا الإعداد موجود في راوترات TP-Link NX200 و NX600 فقط.',
     'Full-Cone NAT is on.': 'تم تشغيل Full-Cone NAT.',
     'Full-Cone NAT is off.': 'تم إيقاف Full-Cone NAT.',
+    'This version signs in to SSH with a key only. Set up a key and leave the password empty.': 'هذه النسخة تدخل عبر SSH بالمفتاح فقط. جهّز مفتاحاً واترك كلمة المرور فارغة.',
     'Turn on Pro mode (read-only SSH) first.': 'فعّل وضع المحترفين (SSH للقراءة فقط) أولاً.',
     'The SIM is locked, but fewer than 3 PIN tries are left. Enter it yourself.': 'الشريحة مقفلة وبقي أقل من 3 محاولات للرمز. أدخله بنفسك.',
     'Type a phone number and a message.': 'اكتب رقم الجوال ونص الرسالة.',

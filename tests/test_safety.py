@@ -6,6 +6,7 @@ from unittest import mock
 
 import requests
 
+from ds1_router_lock import bridge
 from ds1_router_lock.routers import huawei as hw
 from ds1_router_lock.routers import tplink as tp
 from ds1_router_lock.routers import zte
@@ -130,6 +131,14 @@ class ZTELockTests(unittest.TestCase):
         with mock.patch.object(zte.time, 'sleep'):
             zte.ZTEController(router.address, PASSWORD).apply_band('5', '00', [])
         self.assertEqual(router.writes[-1]['goformId'], 'BAND_SELECT')
+
+
+class ZTESimTests(unittest.TestCase):
+    def test_the_sim_state_comes_from_the_modem(self):
+        for raw, state in (('modem_init_complete', 'ready'), ('modem_waitpin', 'pin'), ('modem_waitpuk', 'puk'),
+                           ('modem_sim_undetected', 'missing'), ('modem_undetected', 'missing'), ('?', 'unknown')):
+            with self.subTest(raw=raw):
+                self.assertEqual(bridge._interpret_sim_state(raw)[0], state)
 
 
 if __name__ == '__main__':

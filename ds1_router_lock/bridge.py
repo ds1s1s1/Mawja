@@ -44,7 +44,7 @@ from .services.diagnostics import (
 )
 from .services.ping import LoadedPing, ping_stats
 from .services.watchdogs import snapshot_band_state, verify_or_revert_band_lock
-from .services.windows_net import apply_windows_dns as win_apply_windows_dns
+from .services.windows_net import apply_windows_dns as win_apply_windows_dns, system_exe
 from .signal_utils import band_mask, describe_tower, local_ip_towards, parse_db_num
 from .storage import load_profiles, load_settings, save_profiles, save_settings
 from .telemetry import TelemetryClient, build_telemetry_payload, format_exception_traceback
@@ -230,7 +230,7 @@ def _copy_to_windows_clipboard(text):
     """Best-effort clipboard write without Tkinter."""
     try:
         subprocess.run(
-            ['clip'],
+            [system_exe('clip')],
             input=text.encode('utf-16-le'),
             check=True,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
@@ -268,6 +268,14 @@ def _interpret_sim_state(raw):
     }
     if s in nx600:
         return nx600[s]
+    zte = {
+        'modem_init_complete': ('ready', tr('SIM ready ✓'), COLOR_SUCCESS),
+        'modem_undetected': ('missing', tr('No SIM card'), COLOR_DANGER),
+        'modem_sim_undetected': ('missing', tr('No SIM card'), COLOR_DANGER),
+        'modem_sim_destroy': ('unknown', tr('SIM card error'), COLOR_DANGER),
+    }
+    if s in zte:
+        return zte[s]
     low = s.lower()
     if 'permanently' in low:
         return 'puk', tr('SIM permanently locked'), COLOR_DANGER
@@ -1405,7 +1413,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
     def _flush_windows_dns(self):
         try:
             subprocess.run(
-                ['ipconfig', '/flushdns'], capture_output=True,
+                [system_exe('ipconfig'), '/flushdns'], capture_output=True,
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=5,
             )
         except (OSError, subprocess.SubprocessError):
@@ -2239,7 +2247,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         flag = bool(enabled)
         if key in ('ping_guard', 'ping_limit_ms') and value is not None:
             try:
-                self._ping_limit_ms = max(20.0, float(value))
+                self._ping_limit_ms = min(10_000.0, max(20.0, float(value)))
             except (TypeError, ValueError):
                 return _err(tr('Enter the ping limit in milliseconds.'))
         if key in GUARD_DEFAULTS:
@@ -2610,7 +2618,8 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
                 return str(st.get('SimState', '')), st.get('SimPinTimes', '?'), st.get('SimPukTimes', '?')
             if self._active_engine == 'zte':
                 st = self._zte_client.get_pin_status() or {}
-                return str(st.get('pin_status', '')), st.get('pinnumber', '?'), st.get('puknumber', '?')
+                # pin_status only says whether a PIN is set, modem_main_state whether the SIM waits for one
+                return str(st.get('modem_main_state') or '?'), st.get('pinnumber', '?'), st.get('puknumber', '?')
             if self._active_engine == 'tplink':
                 with self._api_lock:
                     s = self._tplink_client.get_signal()

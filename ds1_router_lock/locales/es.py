@@ -414,6 +414,7 @@ STRINGS = {
     'Only TP-Link NX200 and NX600 routers have this setting.': 'Solo los routers TP-Link NX200 y NX600 tienen este ajuste.',
     'Full-Cone NAT is on.': 'Full-Cone NAT activado.',
     'Full-Cone NAT is off.': 'Full-Cone NAT desactivado.',
+    'This version signs in to SSH with a key only. Set up a key and leave the password empty.': 'Esta versión entra por SSH solo con clave. Configura una clave y deja la contraseña vacía.',
     'Turn on Pro mode (read-only SSH) first.': 'Activa primero el modo Pro (SSH de solo lectura).',
     'The SIM is locked, but fewer than 3 PIN tries are left. Enter it yourself.': 'La SIM está bloqueada y quedan menos de 3 intentos de PIN. Introdúcelo tú.',
     'Type a phone number and a message.': 'Escribe un número de teléfono y un mensaje.',

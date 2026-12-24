@@ -8,6 +8,7 @@ import socket
 import struct
 import subprocess
 
+from ..i18n import tr
 from .ping import ping_once
 
 STUN_MAGIC_COOKIE = 0x2112A442
@@ -290,7 +291,8 @@ def read_ssh_hardware_health(host, username='admin', password='', port=22, timeo
         finally:
             client.close()
     except ImportError:
-        pass
+        if password:  # ssh.exe cannot take one, and trying without it only ends in "Permission denied"
+            raise RuntimeError(tr('This version signs in to SSH with a key only. Set up a key and leave the password empty.')) from None
 
     ssh_exe = shutil.which('ssh')
     if not ssh_exe:
@@ -304,7 +306,7 @@ def read_ssh_hardware_health(host, username='admin', password='', port=22, timeo
             '-o', 'BatchMode=yes',
             '-o', 'StrictHostKeyChecking=accept-new',
             '-o', f'ConnectTimeout={max(2, int(timeout))}',
-            f'{clean_user}@{clean_host}',
+            '--', f'{clean_user}@{clean_host}',
             READONLY_SSH_PROBE_CMD,
         ],
         capture_output=True, text=True, timeout=float(timeout) + 3.0, creationflags=flags,

@@ -1,6 +1,7 @@
 """Windows network adapter DNS and TCP tuning (RFC 1323 timestamps preserved)."""
 
 import ctypes
+import os
 import socket
 import struct
 import subprocess
@@ -8,9 +9,14 @@ import subprocess
 _FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
+def system_exe(name):
+    """Full path of a Windows tool. By bare name Windows tries the app's own folder first, which is often Downloads."""
+    return os.path.join(os.environ.get('SystemRoot') or r'C:\Windows', 'System32', f'{name}.exe')
+
+
 def _run(cmd, timeout=6):
     try:
-        return subprocess.run(cmd, capture_output=True, creationflags=_FLAGS, timeout=timeout)
+        return subprocess.run([system_exe(cmd[0]), *cmd[1:]], capture_output=True, creationflags=_FLAGS, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return None
 
