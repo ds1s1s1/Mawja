@@ -511,7 +511,7 @@ export function installDevMockBridge(): PyWebViewApi {
     async get_bootstrap() {
       const boot: BootstrapData = {
         app_name: 'Mawja',
-        version: '7.0.0',
+        version: '7.0.1',
         repo_url: 'https://github.com/ds1s1s1/Mawja',
         issues_url: 'https://github.com/ds1s1s1/Mawja/issues/new',
         language: lang,
@@ -616,7 +616,7 @@ export function installDevMockBridge(): PyWebViewApi {
           alignment_sound: true,
         },
         logs: [
-          { id: 1, ts: '07:19:01', text: 'Ready (7.0.0). Connected to TP-Link Archer NX600 (5G) [DEV MOCK].' },
+          { id: 1, ts: '07:19:01', text: 'Ready (7.0.1). Connected to TP-Link Archer NX600 (5G) [DEV MOCK].' },
           { id: 2, ts: '07:19:02', text: '[TP-Link] Authenticated via TPLinkEXClient (user=user, session reused).' },
           { id: 3, ts: '07:19:03', text: 'EN-DC active: LTE B3(20MHz)+B1(15MHz) + NR n77(100MHz)+n40(80MHz).' },
         ],
@@ -674,7 +674,7 @@ export function installDevMockBridge(): PyWebViewApi {
       return { ok: true, data: { sent: false, reason: 'endpoint_not_configured', fingerprint: 'a4c91f02e81b7304' }, error: null };
     },
     async copy_diagnostic_report() {
-      return { ok: true, data: { report: '=== Mawja 7.0.0 diagnostic report ===\nCell: (hidden)\nModel: NX600\n', copied: true }, error: null };
+      return { ok: true, data: { report: '=== Mawja 7.0.1 diagnostic report ===\nCell: (hidden)\nModel: NX600\n', copied: true }, error: null };
     },
     async open_external_url() {
       return { ok: true, data: { opened: true }, error: null };
@@ -1027,7 +1027,7 @@ export function installDevMockBridge(): PyWebViewApi {
       return { ok: true, data: { loaded: true }, error: null };
     },
     async check_update() {
-      emit('update', { latest: '7.0.0', newer: false, url: '' });
+      emit('update', { latest: '7.0.1', newer: false, url: '' });
       return { ok: true, data: { started: true }, error: null };
     },
   };

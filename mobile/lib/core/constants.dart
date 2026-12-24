@@ -1,7 +1,7 @@
 /// Router models, Saudi band presets, band metadata, DNS and ping servers. Mirrors the desktop app's constants.py.
 library;
 
-const String appVersion = '7.0.0';
+const String appVersion = '7.0.1';
 
 /// Seconds between signal reads. 0 is off.
 const List<int> refreshIntervals = [0, 3, 5, 10, 30];

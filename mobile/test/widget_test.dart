@@ -20,7 +20,7 @@ void main() {
       (WidgetTester tester) async {
     await tester.pumpWidget(const ProviderScope(child: MawjaMobileApp()));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.textContaining('7.0.0'), findsOneWidget);
+    expect(find.textContaining('7.0.1'), findsOneWidget);
 
     // Wait for splash intro to finish and transition into MawjaHomeShell
     await tester.pump(const Duration(milliseconds: 1600));

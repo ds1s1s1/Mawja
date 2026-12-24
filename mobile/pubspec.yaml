@@ -1,7 +1,7 @@
 name: mawja_mobile
 description: "Mawja: signal, band lock and network tests for 4G and 5G home routers."
 publish_to: 'none'
-version: 7.0.0+2
+version: 7.0.1+3
 
 environment:
   sdk: ^3.14.3

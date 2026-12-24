@@ -5,7 +5,7 @@ import worker from './worker.js';
 
 const good = {
   schema_version: 1,
-  app_version: '7.0.0',
+  app_version: '7.0.1',
   os_version: 'Windows-11',
   python_version: '3.12.0',
   router_family: 'zte',
