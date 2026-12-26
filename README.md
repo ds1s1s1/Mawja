@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>Band and cell locking for 4G/5G home routers.</b><br>
-  A standalone portable Windows app for Huawei, Brovi, TP-Link and ZTE routers: lock bands and towers, watch live CA/EN-DC RF telemetry, run speed tests and keep your ping stable. In English, Arabic and Spanish.
+  A Windows app and an Android app for Huawei, Brovi, TP-Link and ZTE routers: lock bands and towers, watch live CA/EN-DC RF telemetry, run speed tests and keep your ping stable. In English, Arabic and Spanish.
 </p>
 
 <p align="center">
@@ -20,10 +20,28 @@
   <a href="https://github.com/ds1s1s1/Mawja/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/ds1s1s1/Mawja?label=release&color=orange"></a>
   <a href="https://github.com/ds1s1s1/Mawja/releases"><img alt="downloads" src="https://img.shields.io/github/downloads/ds1s1s1/Mawja/total?label=downloads&color=brightgreen"></a>
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/github/license/ds1s1s1/Mawja?color=green"></a>
-  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4">
+  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-0078D4">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white">
   <img alt="languages" src="https://img.shields.io/badge/languages-English%20%7C%20العربية%20%7C%20Español-8b5cf6">
 </p>
+
+<p align="center">
+  <a href="https://ds1s1s1.github.io/Mawja/"><b>الموقع بالعربي: طريقة تثبيت التردد وحل البنق العالي</b></a>
+</p>
+
+<p align="center">
+  <img src="docs/img/en-bands.png" width="800" alt="Band lock screen, demo data">
+</p>
+
+<div dir="rtl">
+
+## بالعربي: تثبيت ترددات راوتر 5G و4G
+
+موجة برنامج مجاني ومفتوح المصدر لويندوز والأندرويد، يثبّت الترددات في راوترات هواوي وBrovi وZTE وTP-Link، ويقيس الإشارة والبنق والسرعة. فيه **قفل أمان** يرجّع تردداتك السابقة إذا انقطع الاتصال، و**مسح للأبراج** (في ويندوز) يرتّب الترددات حسب مكانك.
+
+[تحميل لويندوز](https://github.com/ds1s1s1/Mawja/releases/latest/download/Mawja.exe) · [تحميل للأندرويد](https://github.com/ds1s1s1/Mawja/releases/latest/download/Mawja.apk) · [طريقة تثبيت التردد](https://ds1s1s1.github.io/Mawja/lock.html) · [البنق عالي؟](https://ds1s1s1.github.io/Mawja/ping.html) · [الراوترات المدعومة](https://ds1s1s1.github.io/Mawja/routers.html)
+
+</div>
 
 > [!IMPORTANT]
 > Mawja (formerly DS1 Router Lock) has **only been tested on Saudi networks**. The band presets are built around the bands Saudi carriers use, so on other networks they may not help or may not connect at all. The manual band lock and the tower scan work with any band your router supports.
