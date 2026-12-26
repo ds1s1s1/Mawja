@@ -122,7 +122,7 @@ def page(name, title, desc, body, lang='ar'):
 <title>{title}</title>
 <meta name="description" content="{desc}">
 <link rel="canonical" href="{url}">
-<link rel="icon" href="logo.svg" type="image/svg+xml">
+{'<meta name="google-site-verification" content="2JB2qynPC0G91TpgtQJkWF5GNu9GwGZPFeRqNKaI4rk">' + chr(10) if name == 'index' else ''}<link rel="icon" href="logo.svg" type="image/svg+xml">
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="{desc}">
 <meta property="og:url" content="{url}">
