@@ -39,7 +39,7 @@
 
 موجة برنامج مجاني ومفتوح المصدر لويندوز والأندرويد، يثبّت الترددات في راوترات هواوي وBrovi وZTE وTP-Link، ويقيس الإشارة والبنق والسرعة. فيه **قفل أمان** يرجّع تردداتك السابقة إذا انقطع الاتصال، و**مسح للأبراج** (في ويندوز) يرتّب الترددات حسب مكانك.
 
-[تحميل لويندوز](https://github.com/ds1s1s1/Mawja/releases/latest/download/Mawja.exe) · [تحميل للأندرويد](https://github.com/ds1s1s1/Mawja/releases/latest/download/Mawja.apk) · [طريقة تثبيت التردد](https://ds1s1s1.github.io/Mawja/lock.html) · [البنق عالي؟](https://ds1s1s1.github.io/Mawja/ping.html) · [الراوترات المدعومة](https://ds1s1s1.github.io/Mawja/routers.html)
+[صفحة آخر إصدار](https://github.com/ds1s1s1/Mawja/releases/latest) · [طريقة تثبيت التردد](https://ds1s1s1.github.io/Mawja/lock.html) · [البنق عالي؟](https://ds1s1s1.github.io/Mawja/ping.html) · [الراوترات المدعومة](https://ds1s1s1.github.io/Mawja/routers.html)
 
 </div>
 
