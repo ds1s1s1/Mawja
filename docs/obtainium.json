@@ -1,0 +1,7 @@
+{
+  "id": "dev.mawja.mawja_mobile",
+  "url": "https://github.com/ds1s1s1/Mawja",
+  "author": "ds1s1s1",
+  "name": "Mawja",
+  "additionalSettings": "{\"apkFilterRegEx\":\"Mawja\\\\.apk$\",\"invertAPKFilter\":false,\"includePrereleases\":false,\"fallbackToOlderReleases\":true}"
+}

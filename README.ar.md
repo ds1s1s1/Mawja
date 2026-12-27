@@ -116,10 +116,21 @@
 1. نزّل <code dir="ltr">Mawja.exe</code> من [آخر إصدار](https://github.com/ds1s1s1/Mawja/releases/latest).
 2. شغّله مباشرة. هو ملف واحد لا يحتاج إلى تثبيت.
 
-تطبيق الأندرويد هو <code dir="ltr">Mawja.apk</code> في نفس صفحة الإصدار. في المرة الأولى سيطلب منك أندرويد السماح بتثبيت التطبيقات من خارج المتجر.
+تطبيق الأندرويد هو <code dir="ltr">Mawja.apk</code> في نفس صفحة الإصدار. في المرة الأولى سيطلب منك أندرويد السماح بتثبيت التطبيقات من خارج المتجر، ويمكنك متابعة التحديثات التلقائية عبر **Obtainium** باستخدام [<code dir="ltr">obtainium.json</code>](https://ds1s1s1.github.io/Mawja/obtainium.json).
+
+### عبر Scoop (ويندوز)
+
+</div>
+
+```powershell
+scoop bucket add ds1s1s1 https://github.com/ds1s1s1/scoop-bucket
+scoop install mawja
+```
+
+<div dir="rtl">
 
 > [!NOTE]
-> الملف التنفيذي غير موقّع رقميًا، لذلك قد يعرض Windows SmartScreen تحذيرًا في المرة الأولى. اختر **More info** ثم **Run anyway**. بعض برامج مكافحة الفيروسات قد تُخطئ في تصنيف تطبيقات PyInstaller؛ يمكنك دائمًا [بناؤه بنفسك](#البناء-من-المصدر).
+> الملف التنفيذي غير موقّع رقميًا بعد، لذلك قد يعرض Windows SmartScreen تحذيرًا في المرة الأولى. اختر **More info** ثم **Run anyway**. يمكنك التحقق من البصمة عبر `SHA256SUMS.txt` أو [بناؤه بنفسك](#البناء-من-المصدر).
 
 ### من المصدر
 
@@ -243,6 +254,14 @@ py -m unittest discover -s tests -t . -v
 - **الترجمات** موجودة في [<code dir="ltr">ds1_router_lock/locales</code>](ds1_router_lock/locales). النص الإنجليزي في الكود هو المفتاح، ويتحقق اختبار آلي من ترجمة كل عبارة.
 - **موديلات TP-Link جديدة**: شغّل <code dir="ltr">py tools/tplink_probe.py &lt;router IP&gt; &lt;password&gt;</code> وافتح بلاغًا بالمخرجات. حقول IMEI وIMSI وICCID وPIN تُخفى تلقائيًا.
 - **البلاغات التقنية**: استخدم خيار **Copy diagnostics and report a problem** أو **Send diagnostic report** الاختياري في تبويب Help. تُزال معرفات الخلايا وكلمات المرور والرموز ومعرفات الجهاز تلقائيًا.
+
+## سياسة توقيع الكود
+
+توقيع الكود المجاني مقدم من [SignPath.io](https://signpath.io/)، والشهادة من [SignPath Foundation](https://signpath.org/) *(بانتظار التسجيل والموافقة؛ وحتى تفعيلها تكون الإصدارات غير موقّعة ويُنصح بالتحقق منها عبر ملف `SHA256SUMS.txt`)*.
+
+- **المساهمون والمراجعون:** `@ds1s1s1` (عبر [`.github/CODEOWNERS`](.github/CODEOWNERS)).
+- **المعتمدون:** `@ds1s1s1`.
+- **مصدر البناء:** تُبنى الإصدارات الرسمية (`Mawja.exe` و`Mawja.apk`) على خوادم GitHub عبر [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
 ## إخلاء مسؤولية
 

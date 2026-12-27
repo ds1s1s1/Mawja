@@ -114,10 +114,17 @@ The Huawei and ZTE parts follow the public protocol work of other projects and h
 1. Get `Mawja.exe` from the [latest release](https://github.com/ds1s1s1/Mawja/releases/latest).
 2. Run it. It is a single file and there is nothing to install.
 
-The Android app is `Mawja.apk` in the same release. Android asks you to allow installing apps from outside the store the first time.
+The Android app is `Mawja.apk` in the same release. Android asks you to allow installing apps from outside the store the first time. You can also track automatic Android updates in **Obtainium** using [`docs/obtainium.json`](https://ds1s1s1.github.io/Mawja/obtainium.json).
+
+### Scoop (Windows)
+
+```powershell
+scoop bucket add ds1s1s1 https://github.com/ds1s1s1/scoop-bucket
+scoop install mawja
+```
 
 > [!NOTE]
-> The exe isn't code-signed, so Windows SmartScreen may warn you the first time. Click **More info** and then **Run anyway**. Some antivirus tools also flag PyInstaller apps by mistake; you can always [build it yourself](#building-from-source).
+> The exe isn't code-signed yet, so Windows SmartScreen may warn you the first time. Click **More info** and then **Run anyway**. Some antivirus tools also flag PyInstaller apps by mistake; you can always verify `SHA256SUMS.txt` or [build it yourself](#building-from-source).
 
 ### From source
 
@@ -225,6 +232,14 @@ While working on the interface, `npm run dev` in `ui` opens it in the browser wi
 - **Translations** live in [`ds1_router_lock/locales`](ds1_router_lock/locales). The English text in the code is the key, and a test checks that every string is translated.
 - **New TP-Link models**: run `py tools/tplink_probe.py <router IP> <password>` and open an issue with the output. IMEI, IMSI, ICCID and PIN fields are hidden.
 - **Bug reports**: use **Copy diagnostics and report a problem** or the opt-in **Send diagnostic report** option in the Help tab. Cell IDs, passwords, tokens, and hardware identifiers are stripped automatically.
+
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(enrollment planned/pending; until active, releases are unsigned and should be verified using `SHA256SUMS.txt` on each release page)*.
+
+- **Committers and Reviewers:** `@ds1s1s1` (see [`.github/CODEOWNERS`](.github/CODEOWNERS)).
+- **Approvers:** `@ds1s1s1`.
+- **Build Provenance:** Official release artifacts (`Mawja.exe` and `Mawja.apk`) are built cleanly on GitHub-hosted runners via [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
 ## Disclaimer
 
