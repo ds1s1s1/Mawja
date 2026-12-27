@@ -34,11 +34,11 @@ void main() {
     expect(st.selected5g, isEmpty);
     expect(st.connected, isFalse);
 
-    expect(find.text('اختر موديل الراوتر...'), findsOneWidget);
+    expect(find.text('Select router model...'), findsOneWidget);
     expect(find.text('5G EN-DC'), findsNothing);
 
     // Open searchable RouterPickerSheet and verify search across brands
-    await tester.tap(find.text('اختر موديل الراوتر...'));
+    await tester.tap(find.text('Select router model...'));
     await tester.pumpAndSettle();
     expect(find.text('TP-Link'), findsOneWidget);
     await tester.enterText(find.byType(TextField).last, 'Brovi');
@@ -59,22 +59,20 @@ void main() {
     await tester.pumpAndSettle();
 
     // Tab 2 (Bands) must show ConnectRequiredGate instead of pre-checked bands
-    await tester.tap(find.text('الترددات'));
-    await tester.pumpAndSettle();
-    expect(find.text('اتصل بالراوتر أولاً'), findsOneWidget);
-
-    // Switch language to English and verify gate text updates
-    await tester.tap(find.text('EN'));
+    await tester.tap(find.text('Bands'));
     await tester.pumpAndSettle();
     expect(find.text('Connect to your router first'), findsOneWidget);
+
+    // Switch language to Arabic and verify gate text updates
+    await tester.tap(find.text('AR'));
+    await tester.pumpAndSettle();
+    expect(find.text('اتصل بالراوتر أولاً'), findsOneWidget);
 
     // Verify error classification + visible connection-rejection alert on SignalScreen
     expect(MawjaController.classifyConnectionErrorKey(Exception('71233')), 'err_wrong_creds');
     expect(MawjaController.classifyConnectionErrorKey(Exception('71235')), 'err_locked_out');
     expect(MawjaController.classifyConnectionErrorKey(Exception('SocketException: Connection refused')), 'err_unreachable');
 
-    await tester.tap(find.text('AR'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('الإشارة'));
     await tester.pumpAndSettle();
     container.read(mawjaControllerProvider.notifier).state = container.read(mawjaControllerProvider).copyWith(

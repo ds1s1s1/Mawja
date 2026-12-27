@@ -99,7 +99,7 @@ void main() {
     c.read(mawjaControllerProvider);
     await loadSaved();
     final s = c.read(mawjaControllerProvider);
-    expect((s.lang, s.refreshSeconds, s.bandGuard), (AppLanguage.ar, 5, false));
+    expect((s.lang, s.refreshSeconds, s.bandGuard), (AppLanguage.en, 5, false));
     expect(s.customPresets, isEmpty);
     expect(s.history, isEmpty);
   });
