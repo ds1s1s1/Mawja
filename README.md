@@ -1,3 +1,9 @@
+<div align="center">
+
+**English** &middot; [العربية](README.ar.md)
+
+</div>
+
 <h1 align="center">Mawja (موجة)</h1>
 
 <p align="center">
@@ -26,22 +32,12 @@
 </p>
 
 <p align="center">
-  <a href="https://ds1s1s1.github.io/Mawja/"><b>الموقع بالعربي: طريقة تثبيت التردد وحل البنق العالي</b></a>
+  <a href="https://ds1s1s1.github.io/Mawja/">Arabic guide site: band locking and high-ping fixes</a>
 </p>
 
 <p align="center">
   <img src="docs/img/en-bands.png" width="800" alt="Band lock screen, demo data">
 </p>
-
-<div dir="rtl">
-
-## بالعربي: تثبيت ترددات راوتر 5G و4G
-
-موجة برنامج مجاني ومفتوح المصدر لويندوز والأندرويد، يثبّت الترددات في راوترات هواوي وBrovi وZTE وTP-Link، ويقيس الإشارة والبنق والسرعة. فيه **قفل أمان** يرجّع تردداتك السابقة إذا انقطع الاتصال، و**مسح للأبراج** (في ويندوز) يرتّب الترددات حسب مكانك.
-
-[صفحة آخر إصدار](https://github.com/ds1s1s1/Mawja/releases/latest) · [طريقة تثبيت التردد](https://ds1s1s1.github.io/Mawja/lock.html) · [البنق عالي؟](https://ds1s1s1.github.io/Mawja/ping.html) · [الراوترات المدعومة](https://ds1s1s1.github.io/Mawja/routers.html)
-
-</div>
 
 > [!IMPORTANT]
 > Mawja (formerly DS1 Router Lock) has **only been tested on Saudi networks**. The band presets are built around the bands Saudi carriers use, so on other networks they may not help or may not connect at all. The manual band lock and the tower scan work with any band your router supports.
