@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://ds1s1s1.github.io/Mawja/sitemap.xml

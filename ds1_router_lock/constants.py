@@ -57,9 +57,14 @@ ROUTER_MODELS = {
     'ZTE MU5001 / MU5120 (5G MiFi)': {'type': 'zte', 'default_ip': '192.168.0.1', 'auto_hex': '0xA3E2AB0908DF', 'net_band': '0', 'nr_auto': '0'},
 }
 
-# (bands, LTE band mask, description). These combinations were picked for the
-# bands Saudi carriers use.
+# (bands, LTE band mask, description). Includes common EU/UK, Asia, North America
+# and Middle East combinations. Manual band selection supports all router bands.
 BAND_PRESETS = [
+    ('B1 + B3 + B7 + n78', '45', tr_noop('EU / UK / Asia 5G NSA high-speed CA')),
+    ('B3 + B20 + n78', '80004', tr_noop('EU / UK 5G NSA balanced speed and range')),
+    ('B1 + B3 + B7 + B20', '80045', tr_noop('EU / UK 4-band 4G+ CA')),
+    ('B2 + B4 + B12', '80a', tr_noop('North America 3-band 4G+ CA')),
+    ('B20 only', '80000', tr_noop('800 MHz for long range (EU / UK)')),
     ('B3 + n77 + n78', '4', tr_noop('Fastest 5G download on STC (349-378 Mbps verified)')),
     ('B1 + B3 + B40 + n77 + n78', '8000000005', tr_noop('High-balance 5G CA with low bufferbloat')),
     ('B28 + B3 + n40 + n77 + n78', '8000004', tr_noop('5G CA preserving high upload with B28 anchor')),
@@ -78,6 +83,8 @@ BAND_PRESETS = [
 
 # Explicit 5G NR band lists paired with 4G+5G presets (never wipes NR bands when mode='00')
 BAND_PRESET_NR_BANDS = {
+    'B1 + B3 + B7 + n78': [78],
+    'B3 + B20 + n78': [78],
     'B3 + n77 + n78': [77, 78],
     'B1 + B3 + B40 + n77 + n78': [77, 78],
     'B28 + B3 + n40 + n77 + n78': [40, 77, 78],
@@ -109,10 +116,12 @@ RADAR_SCAN_BANDS = [
 ]
 
 PING_SERVERS = {
-    'Cloudflare Middle East (1.1.1.1)': '1.1.1.1',
-    'AWS Bahrain Gaming (15.185.32.254)': '15.185.32.254',
+    'Cloudflare Global (1.1.1.1)': '1.1.1.1',
     'Google Global DNS (8.8.8.8)': '8.8.8.8',
-    'Valve Europe Frankfurt (155.133.226.71)': '155.133.226.71',
+    'Quad9 Global (9.9.9.9)': '9.9.9.9',
+    'OpenDNS Global (208.67.222.222)': '208.67.222.222',
+    'Valve Europe (155.133.248.34)': '155.133.248.34',
+    'AWS Bahrain Gaming (15.185.32.254)': '15.185.32.254',
 }
 
 # (code sent to the router, description)

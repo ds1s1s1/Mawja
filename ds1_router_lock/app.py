@@ -809,7 +809,7 @@ class RouterLockApp(ctk.CTk):
                                       activate_scrollbars=True, wrap='word')
         self.log_box.pack(padx=12, pady=(2, 8), fill='both', expand=True)
         self.log(tr('Ready ({version}). Pick your router model, type its password and press Connect.', version=__version__))
-        self.log(tr('Note: Mawja has only been tested on Saudi networks. Band presets and results may differ with other carriers.'))
+        self.log(tr('Note: Manual band lock and tower scan work on any band your router supports. Included presets cover EU/UK, North America, Asia and Middle East carriers.'))
 
     def _paste_password_btn(self):
         try:
@@ -1412,7 +1412,7 @@ class RouterLockApp(ctk.CTk):
         if self.telemetry_enabled:
             self.telemetry_switch.select()
         self.telemetry_switch.pack(pady=(2, 6), padx=14, anchor='w')
-        ctk.CTkLabel(sup_box, text=tr('Only tested on Saudi networks. The band presets may not suit other carriers.'),
+        ctk.CTkLabel(sup_box, text=tr('Works with any band your router supports. Included presets cover EU/UK, North America, Asia and Middle East carriers.'),
                      font=(ui, 10), text_color=COLOR_WARN, wraplength=230,
                      justify='center').pack(pady=(4, 8), padx=16)
 

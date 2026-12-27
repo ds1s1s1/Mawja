@@ -32,15 +32,18 @@
 </p>
 
 <p align="center">
-  <a href="https://ds1s1s1.github.io/Mawja/">Arabic guide site: band locking and high-ping fixes</a>
+  <a href="https://ds1s1s1.github.io/Mawja/"><b>Website &amp; guides</b></a> ·
+  <a href="https://ds1s1s1.github.io/Mawja/band-lock.html">Band lock guide</a> ·
+  <a href="https://ds1s1s1.github.io/Mawja/high-ping.html">High ping checks</a> ·
+  <a href="https://ds1s1s1.github.io/Mawja/supported-routers.html">Router matrix</a>
 </p>
 
 <p align="center">
   <img src="docs/img/en-bands.png" width="800" alt="Band lock screen, demo data">
 </p>
 
-> [!IMPORTANT]
-> Mawja (formerly DS1 Router Lock) has **only been tested on Saudi networks**. The band presets are built around the bands Saudi carriers use, so on other networks they may not help or may not connect at all. The manual band lock and the tower scan work with any band your router supports.
+> [!NOTE]
+> Manual band lock, cell lock (where supported), and tower scan work with **any 4G/5G band your router firmware supports worldwide**. Built-in presets cover common **EU/UK, Asia, North America, and Middle East** combinations. Field testing of carrier-specific presets was done on Saudi networks (STC, Mobily, Zain); if you test on another carrier, please open an issue with your results.
 
 ## Features
 

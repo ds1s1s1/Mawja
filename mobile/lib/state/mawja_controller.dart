@@ -55,7 +55,7 @@ const Object _keep = Object();
 
 class MawjaAppState {
   const MawjaAppState({
-    this.lang = AppLanguage.ar,
+    this.lang = AppLanguage.en,
     this.outdoorContrast = false,
     this.tabIndex = 0,
     this.selectedModel, // null on fresh install — zero personal modem pre-selected!

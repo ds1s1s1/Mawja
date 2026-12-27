@@ -70,8 +70,8 @@ STRINGS = {
     'Clear log': 'مسح السجل',
     'Ready ({version}). Pick your router model, type its password and press Connect.':
         'النظام جاهز ({version}) — اختر موديل الراوتر واكتب كلمة المرور ثم اضغط "اتصال بالراوتر".',
-    'Note: Mawja has only been tested on Saudi networks. Band presets and results may differ with other carriers.':
-        'ملاحظة: تمت تجربة موجة (Mawja) على الشبكات السعودية فقط، وقد تختلف التوليفات الجاهزة والنتائج مع المشغّلين الآخرين.',
+    'Note: Manual band lock and tower scan work on any band your router supports. Included presets cover EU/UK, North America, Asia and Middle East carriers.':
+        'ملاحظة: يعمل تثبيت الترددات اليدوي ومسح الأبراج مع أي تردد يدعمه راوترك. التوليفات الجاهزة تشمل شبكات أوروبا وبريطانيا وأمريكا الشمالية وآسيا والشرق الأوسط.',
     'Password pasted.': 'تم لصق كلمة المرور في الخانة بنجاح.',
 
     # Bands tab
@@ -312,8 +312,8 @@ STRINGS = {
     'Telemetry endpoint is not configured yet. Use "Copy diagnostics" or set DS1_TELEMETRY_URL.':
         'عنوان استقبال التشخيص غير مضبوط بعد. استخدم "نسخ تقرير التشخيص" أو اضبط DS1_TELEMETRY_URL.',
     'Could not send the diagnostic report ({status}).': 'تعذر إرسال تقرير التشخيص ({status}).',
-    'Only tested on Saudi networks. The band presets may not suit other carriers.':
-        'تمت التجربة على الشبكات السعودية فقط، وقد لا تناسب التوليفات الجاهزة المشغّلين الآخرين.',
+    'Works with any band your router supports. Included presets cover EU/UK, North America, Asia and Middle East carriers.':
+        'يعمل مع أي تردد يدعمه راوترك. التوليفات الجاهزة تشمل شبكات أوروبا وبريطانيا وأمريكا الشمالية وآسيا والشرق الأوسط.',
     'The router isn\'t connected yet.\n\n1. Pick your router model from the list at the top\n2. Type the router\'s admin password\n3. Press Connect, then come back and press "Check my connection"':
         'الراوتر غير متصل حالياً\n\nالخطوة الأولى: اختر موديل الراوتر من القائمة العلوية\nالخطوة الثانية: اكتب كلمة مرور صفحة الراوتر في خانة كلمة المرور\nالخطوة الثالثة: اضغط زر "اتصال بالراوتر" ثم ارجع واضغط "افحص اتصالي الآن ووجهني"',
     'Reading signal values, measuring ping and checking the cell...':
@@ -362,6 +362,11 @@ STRINGS = {
     'The app could not start:': 'تعذّر تشغيل البرنامج:',
 
     # Constants (4G+5G presets & DNS)
+    'EU / UK / Asia 5G NSA high-speed CA': 'دمج 5G NSA سريع لأوروبا وبريطانيا وآسيا',
+    'EU / UK 5G NSA balanced speed and range': 'دمج 5G NSA متوازن للسرعة والمدى (أوروبا وبريطانيا)',
+    'EU / UK 4-band 4G+ CA': 'دمج رباعي 4G+ (أوروبا وبريطانيا)',
+    'North America 3-band 4G+ CA': 'دمج ثلاثي 4G+ (أمريكا الشمالية)',
+    '800 MHz for long range (EU / UK)': 'تردد 800 ميجاهرتز للمدى البعيد (أوروبا وبريطانيا)',
     'Fastest 5G download on STC (349-378 Mbps verified)': 'أسرع تنزيل 5G على STC (مثبت 349-378 Mbps)',
     'High-balance 5G CA with low bufferbloat': 'دمج 5G متوازن مع ثبات ضغط منخفض',
     '5G CA preserving high upload with B28 anchor': 'دمج 5G يحافظ على الرفع العالي مع B28',

@@ -70,8 +70,8 @@ STRINGS = {
     'Clear log': 'Borrar registro',
     'Ready ({version}). Pick your router model, type its password and press Connect.':
         'Listo ({version}). Elige el modelo de tu router, escribe su contraseña y pulsa Conectar.',
-    'Note: Mawja has only been tested on Saudi networks. Band presets and results may differ with other carriers.':
-        'Nota: Mawja solo se ha probado en redes de Arabia Saudí. Las combinaciones de bandas y los resultados pueden variar con otros operadores.',
+    'Note: Manual band lock and tower scan work on any band your router supports. Included presets cover EU/UK, North America, Asia and Middle East carriers.':
+        'Nota: el bloqueo manual y el escaneo de torres funcionan con cualquier banda que soporte tu router. Los ajustes predefinidos cubren operadores de Europa, Reino Unido, Norteamérica, Asia y Oriente Medio.',
     'Password pasted.': 'Contraseña pegada.',
 
     # Bands tab
@@ -309,8 +309,8 @@ STRINGS = {
     'Telemetry endpoint is not configured yet. Use "Copy diagnostics" or set DS1_TELEMETRY_URL.':
         'El servidor de diagnóstico aún no está configurado. Usa "Copiar diagnóstico" o define DS1_TELEMETRY_URL.',
     'Could not send the diagnostic report ({status}).': 'No se pudo enviar el informe de diagnóstico ({status}).',
-    'Only tested on Saudi networks. The band presets may not suit other carriers.':
-        'Solo se ha probado en redes de Arabia Saudí. Las combinaciones de bandas pueden no servir para otros operadores.',
+    'Works with any band your router supports. Included presets cover EU/UK, North America, Asia and Middle East carriers.':
+        'Funciona con cualquier banda que soporte tu router. Los ajustes cubren Europa, Reino Unido, Norteamérica, Asia y Oriente Medio.',
     'The router isn\'t connected yet.\n\n1. Pick your router model from the list at the top\n2. Type the router\'s admin password\n3. Press Connect, then come back and press "Check my connection"':
         'El router aún no está conectado.\n\n1. Elige el modelo de tu router en la lista de arriba\n2. Escribe la contraseña de administración del router\n3. Pulsa Conectar y luego vuelve y pulsa "Revisar mi conexión"',
     'Reading signal values, measuring ping and checking the cell...': 'Leyendo la señal, midiendo el ping y revisando la celda...',
@@ -359,6 +359,11 @@ STRINGS = {
     'The app could not start:': 'La aplicación no pudo iniciarse:',
 
     # Constants (4G+5G presets & DNS)
+    'EU / UK / Asia 5G NSA high-speed CA': 'CA 5G NSA de alta velocidad (Europa / Reino Unido / Asia)',
+    'EU / UK 5G NSA balanced speed and range': 'CA 5G NSA equilibrado en velocidad y alcance (Europa / Reino Unido)',
+    'EU / UK 4-band 4G+ CA': 'CA 4G+ de 4 bandas (Europa / Reino Unido)',
+    'North America 3-band 4G+ CA': 'CA 4G+ de 3 bandas (Norteamérica)',
+    '800 MHz for long range (EU / UK)': '800 MHz para largo alcance (Europa / Reino Unido)',
     'Fastest 5G download on STC (349-378 Mbps verified)': 'Descarga 5G más rápida en STC (349-378 Mbps verificado)',
     'High-balance 5G CA with low bufferbloat': 'CA 5G equilibrado con bajo bufferbloat',
     '5G CA preserving high upload with B28 anchor': 'CA 5G que conserva alta subida con ancla B28',

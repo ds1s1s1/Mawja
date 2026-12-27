@@ -1,8 +1,52 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-<url><loc>https://ds1s1s1.github.io/Mawja/</loc></url>
-<url><loc>https://ds1s1s1.github.io/Mawja/lock.html</loc></url>
-<url><loc>https://ds1s1s1.github.io/Mawja/ping.html</loc></url>
-<url><loc>https://ds1s1s1.github.io/Mawja/routers.html</loc></url>
-<url><loc>https://ds1s1s1.github.io/Mawja/en.html</loc></url>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://ds1s1s1.github.io/Mawja/</loc>
+    <lastmod>2026-12-27</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ds1s1s1.github.io/Mawja/"/>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://ds1s1s1.github.io/Mawja/ar.html"/>
+  </url>
+  <url>
+    <loc>https://ds1s1s1.github.io/Mawja/band-lock.html</loc>
+    <lastmod>2026-12-27</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ds1s1s1.github.io/Mawja/band-lock.html"/>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://ds1s1s1.github.io/Mawja/lock.html"/>
+  </url>
+  <url>
+    <loc>https://ds1s1s1.github.io/Mawja/high-ping.html</loc>
+    <lastmod>2026-12-27</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ds1s1s1.github.io/Mawja/high-ping.html"/>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://ds1s1s1.github.io/Mawja/ping.html"/>
+  </url>
+  <url>
+    <loc>https://ds1s1s1.github.io/Mawja/supported-routers.html</loc>
+    <lastmod>2026-12-27</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ds1s1s1.github.io/Mawja/supported-routers.html"/>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://ds1s1s1.github.io/Mawja/routers.html"/>
+  </url>
+  <url>
+    <loc>https://ds1s1s1.github.io/Mawja/ar.html</loc>
+    <lastmod>2026-12-27</lastmod>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://ds1s1s1.github.io/Mawja/ar.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ds1s1s1.github.io/Mawja/"/>
+  </url>
+  <url>
+    <loc>https://ds1s1s1.github.io/Mawja/lock.html</loc>
+    <lastmod>2026-12-27</lastmod>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://ds1s1s1.github.io/Mawja/lock.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ds1s1s1.github.io/Mawja/band-lock.html"/>
+  </url>
+  <url>
+    <loc>https://ds1s1s1.github.io/Mawja/ping.html</loc>
+    <lastmod>2026-12-27</lastmod>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://ds1s1s1.github.io/Mawja/ping.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ds1s1s1.github.io/Mawja/high-ping.html"/>
+  </url>
+  <url>
+    <loc>https://ds1s1s1.github.io/Mawja/routers.html</loc>
+    <lastmod>2026-12-27</lastmod>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://ds1s1s1.github.io/Mawja/routers.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ds1s1s1.github.io/Mawja/supported-routers.html"/>
+  </url>
 </urlset>

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How to Lock 4G/5G Bands on Huawei, Brovi, ZTE & TP-Link Routers</title>
+<meta name="description" content="Step-by-step guide to locking LTE and 5G NR bands on home routers from Windows or Android, plus how to revert safely to Auto.">
+<link rel="canonical" href="https://ds1s1s1.github.io/Mawja/band-lock.html">
+<link rel="alternate" hreflang="en" href="https://ds1s1s1.github.io/Mawja/band-lock.html">
+<link rel="alternate" hreflang="ar" href="https://ds1s1s1.github.io/Mawja/lock.html">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Mawja">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="How to Lock 4G/5G Bands on Huawei, Brovi, ZTE & TP-Link Routers">
+<meta property="og:description" content="Step-by-step guide to locking LTE and 5G NR bands on home routers from Windows or Android, plus how to revert safely to Auto.">
+<meta property="og:url" content="https://ds1s1s1.github.io/Mawja/band-lock.html">
+<meta property="og:image" content="https://ds1s1s1.github.io/Mawja/img/og-en.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="How to Lock 4G/5G Bands on Huawei, Brovi, ZTE & TP-Link Routers">
+<meta name="twitter:description" content="Step-by-step guide to locking LTE and 5G NR bands on home routers from Windows or Android, plus how to revert safely to Auto.">
+<meta name="twitter:image" content="https://ds1s1s1.github.io/Mawja/img/og-en.png">
+<meta name="theme-color" content="#cde9ee">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="guide">
+<header><a class="brand" href="./"><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0b6477"/><path d="M6 12q2.5-3 5 0t5 0 5 0 5 0M6 19q2.5-3 5 0t5 0 5 0 5 0" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg><b>Mawja</b></a><nav><a href="./">Home</a><a href="band-lock.html" aria-current=page>Band Lock</a><a href="high-ping.html">High Ping</a><a href="supported-routers.html">Routers</a><a href="lock.html" lang="ar">العربية</a></nav><a class="repo" href="https://github.com/ds1s1s1/Mawja" aria-label="GitHub"><svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span>GitHub</span></a></header>
+<main>
+<div class="title"><h1>How to lock 4G/5G bands on a home router</h1>
+<p>Band locking stops your router from jumping between bands automatically. It helps most when your router keeps dropping onto a weaker or busier band, though it cannot fix a tower that is congested on every band.</p></div>
+<article>
+<h2>Before you start</h2>
+<ul>
+<li>Have your router admin password ready (the web UI password, not Wi-Fi).</li>
+<li>Close the router web page in your browser. Most routers allow only one admin session at a time.</li>
+<li>Confirm your model is listed under <a href="supported-routers.html">supported routers</a>.</li>
+</ul>
+<h2>Steps</h2>
+<ol class="walk">
+<li><b>Download and launch Mawja.</b> Grab the portable <code>Mawja.exe</code> or <code>Mawja.apk</code> from the <a href="https://github.com/ds1s1s1/Mawja/releases/latest">latest release</a>.</li>
+<li><b>Connect to the router.</b> Pick your model at the top, enter the admin password, and click Connect.</li>
+<li><b>Record a baseline.</b> Run a speed test and ping test first so you have numbers to compare against.</li>
+<li><b>Run a tower scan (Windows).</b> In <i>Tower scan &amp; cell lock</i>, scan individual bands to see RSRP, SINR, ping, and load where you live.</li>
+<li><b>Apply the lock with Safe-Lock on.</b> In <i>Bands &amp; CA</i>, enable Safe-Lock, pick your bands or preset, and lock.</li>
+<li><b>Test again.</b> The connection drops for a few seconds while reattaching. Compare ping and speed against your baseline.</li>
+</ol>
+<figure><img src="img/lock-en.webp" width="562" height="185" alt="Band preset selector with Safe-Lock turned on" loading="lazy"><figcaption>Presets and Safe-Lock protection, demo data</figcaption></figure>
+<h2>Common starting combinations</h2>
+<div class="scroll"><table>
+<tr><th>Region / goal</th><th>Starting bands</th><th>Notes</th></tr>
+<tr><td>EU / UK / Asia 5G NSA</td><td>B1 + B3 + B7 + n78</td><td>Strong mid-band capacity when signal is decent</td></tr>
+<tr><td>EU / UK balanced 5G</td><td>B3 + B20 + n78</td><td>Better indoor reach using B20 anchor</td></tr>
+<tr><td>EU / UK 4G+</td><td>B1 + B3 + B7 + B20</td><td>Widely deployed 4-band LTE carrier aggregation</td></tr>
+<tr><td>North America 4G+</td><td>B2 + B4 + B12</td><td>Common starting combo; add B66/n71/n41 via More bands</td></tr>
+<tr><td>Stable gaming ping</td><td>B3 only (or B1 + B3)</td><td>Often avoids slower low-band hops</td></tr>
+</table></div>
+<h2>Lost internet after locking?</h2>
+<p>With Safe-Lock enabled, Mawja automatically restores your previous bands if connectivity fails. You can also click <b>Remove the lock</b> in <i>Bands &amp; CA</i> at any time to return the router to automatic band selection.</p>
+<aside class="get"><div><h2>Try it on your router</h2><p>Free and open source. Open the latest GitHub release and grab Mawja.exe (Windows) or Mawja.apk (Android).</p></div><a class="btn" href="https://github.com/ds1s1s1/Mawja/releases/latest"><svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span>Latest release on GitHub</span></a></aside></article>
+</main>
+<footer><p>Independent open-source project, not affiliated with Huawei, Brovi, ZTE, TP-Link, or any mobile carrier. A wrong band lock can take your router offline until you restore automatic mode. Use at your own risk.</p><p><a href="https://github.com/ds1s1s1/Mawja">Source code</a> <a href="https://github.com/ds1s1s1/Mawja/issues">Report an issue</a> <a href="https://github.com/ds1s1s1/Mawja/blob/main/LICENSE">License (MIT)</a></p></footer>
+</body>
+</html>

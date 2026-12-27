@@ -97,11 +97,11 @@ NR_BAND_META = {
 }
 
 GAMING_PING_MATRIX = (
-    ('Cloudflare ME (Riyadh/Doha)', '1.1.1.1', 'ME'),
-    ('AWS Bahrain (me-south-1)', '15.185.32.254', 'ME'),
-    ('AWS UAE (me-central-1)', '3.28.0.1', 'ME'),
+    ('Cloudflare Anycast', '1.1.1.1', 'Global'),
     ('Google DNS (Anycast)', '8.8.8.8', 'Global'),
-    ('Valve Frankfurt (EU)', '155.133.226.71', 'EU'),
+    ('Quad9 (Anycast)', '9.9.9.9', 'Global'),
+    ('OpenDNS (Anycast)', '208.67.222.222', 'Global'),
+    ('Valve Europe', '155.133.248.34', 'EU'),
     ('Cloudflare Secondary', '1.0.0.1', 'Global'),
 )
 
@@ -401,7 +401,7 @@ class MawjaAPI(MonitoringMixin, ExtrasMixin):
         self._init_monitoring()
 
         self._append_log(tr('Ready ({version}). Pick your router model, type its password and press Connect.', version=__version__))
-        self._append_log(tr('Note: Mawja has only been tested on Saudi networks. Band presets and results may differ with other carriers.'))
+        self._append_log(tr('Note: Manual band lock and tower scan work on any band your router supports. Included presets cover EU/UK, North America, Asia and Middle East carriers.'))
 
         if start_background_loops:
             threading.Thread(target=self._ca_keepalive_worker, daemon=True).start()
