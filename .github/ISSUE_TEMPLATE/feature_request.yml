@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest a new feature, band preset, or improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      placeholder: Describe what you are trying to do and why it is currently hard or missing.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      placeholder: Describe how you would expect it to work.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Target platform
+      options:
+        - Both Windows and Android
+        - Windows desktop / CLI
+        - Android app
+        - Website / Docs

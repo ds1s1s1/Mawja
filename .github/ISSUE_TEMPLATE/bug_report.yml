@@ -1,0 +1,60 @@
+name: Bug report
+description: Report a crash, connection problem, or unexpected behavior in Mawja
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please never paste your router password, SIM PIN, IMEI, IMSI, ICCID, or public IP.
+        Use **Help -> Copy diagnostics** in Mawja to get a redacted report.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows (Mawja.exe)
+        - Windows (from source)
+        - Android (Mawja.apk)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Mawja version
+      placeholder: e.g. v7.0.2
+    validations:
+      required: true
+
+  - type: input
+    id: router
+    attributes:
+      label: Router model & firmware
+      placeholder: e.g. Brovi H155-383 / TP-Link Archer NX600 / ZTE MC888
+    validations:
+      required: true
+
+  - type: input
+    id: carrier
+    attributes:
+      label: Country & carrier (optional)
+      placeholder: e.g. UK - EE, Germany - Telekom, US - T-Mobile, SA - STC
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened & steps to reproduce
+      placeholder: |
+        1. Connected to router
+        2. Selected bands ...
+        3. Saw error ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted diagnostics / logs (optional)
+      description: Output from Help -> Copy diagnostics (passwords and cell IDs are stripped automatically).
+      render: text

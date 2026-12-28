@@ -1,0 +1,39 @@
+name: Router support / compatibility
+description: Request a new 4G/5G router model or share test results on your router and carrier
+labels: ["router-support"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never share your router admin password, IMEI, IMSI, ICCID, or SIM PIN.
+        For TP-Link routers, you can run `py tools/tplink_probe.py <router IP> <password>` and paste the sanitized output below.
+
+  - type: input
+    id: brand_model
+    attributes:
+      label: Router brand & exact model
+      placeholder: e.g. Huawei H155-381, ZTE MC888A, Netgear M6
+    validations:
+      required: true
+
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version (if known)
+      placeholder: e.g. 11.0.5.1
+
+  - type: input
+    id: carrier
+    attributes:
+      label: Country & carrier
+      placeholder: e.g. UK - Three, Germany - Vodafone, Australia - Telstra
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: What works / what fails (or probe output)
+      placeholder: Share which features worked (signal, 4G lock, 5G lock, cell lock, SMS) and any errors.
+    validations:
+      required: true

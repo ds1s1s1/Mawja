@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions & Router Help (Discussions)
+    url: https://github.com/ds1s1s1/Mawja/discussions
+    about: Ask about band combinations, carrier compatibility, or setup help.
+  - name: Website & Guides
+    url: https://ds1s1s1.github.io/Mawja/
+    about: Read the band-locking guide, high-ping checklist, and supported routers matrix.
