@@ -82,7 +82,7 @@
 <div><dt>100% open source</dt><dd>Every line is <a href="https://github.com/ds1s1s1/Mawja">public on GitHub</a> under the MIT license. Build it yourself from source if you prefer.</dd></div>
 <div><dt>Credentials stay local</dt><dd>No accounts, no cloud relay. Router admin passwords and SIM PINs are encrypted locally with Windows DPAPI or OS secure storage.</dd></div>
 <div><dt>Transparent network traffic</dt><dd>Talks directly to your router over LAN. Speed/ping checks hit public servers (Cloudflare, Google, Quad9, OpenDNS, Valve). Optional CA keepalive sends tiny packets to 1.1.1.1 (can be disabled). Crash reports are strictly opt-in.</dd></div>
-<div><dt>Windows SmartScreen note</dt><dd>Release builds are not code-signed yet, so Windows may warn on first run. Verify the download against <code>SHA256SUMS.txt</code> on the release page.</dd></div>
+<div><dt>Code signing</dt><dd>Free code signing provided by <a href="https://signpath.io/">SignPath.io</a>, certificate by <a href="https://signpath.org/">SignPath Foundation</a> (enrollment pending; until active, Windows SmartScreen may warn and you can verify downloads against <code>SHA256SUMS.txt</code>). See our <a href="https://github.com/ds1s1s1/Mawja#code-signing-policy">Code Signing Policy</a> and <a href="https://github.com/ds1s1s1/Mawja/blob/main/PRIVACY.md">Privacy Policy</a>.</dd></div>
 </dl></section>
 
 <section class="steps"><h2>Download from GitHub</h2>
@@ -107,6 +107,6 @@ let t;const set=x=>{clearInterval(t);b.forEach(e=>e.setAttribute('aria-pressed',
 if(x.value==='auto'){const q=['28','3','78'];let i=0;s.dataset.on=still?'all':q[0];if(!still)t=setInterval(()=>s.dataset.on=q[i=(i+1)%3],1100)}else s.dataset.on=x.value};
 b.forEach(e=>e.onclick=()=>set(e));set(b[0])}</script>
 </main>
-<footer><p>Independent open-source project, not affiliated with Huawei, Brovi, ZTE, TP-Link, or any mobile carrier. A wrong band lock can take your router offline until you restore automatic mode. Use at your own risk.</p><p><a href="https://github.com/ds1s1s1/Mawja">Source code</a> <a href="https://github.com/ds1s1s1/Mawja/issues">Report an issue</a> <a href="https://github.com/ds1s1s1/Mawja/blob/main/LICENSE">License (MIT)</a></p></footer>
+<footer><p>Independent open-source project, not affiliated with Huawei, Brovi, ZTE, TP-Link, or any mobile carrier. A wrong band lock can take your router offline until you restore automatic mode. Use at your own risk.</p><p><a href="https://github.com/ds1s1s1/Mawja">Source code</a> <a href="https://github.com/ds1s1s1/Mawja/issues">Report an issue</a> <a href="https://github.com/ds1s1s1/Mawja/blob/main/PRIVACY.md">Privacy Policy</a> <a href="https://github.com/ds1s1s1/Mawja#code-signing-policy">Code Signing Policy</a> <a href="https://github.com/ds1s1s1/Mawja/blob/main/LICENSE">License (MIT)</a></p></footer>
 </body>
 </html>

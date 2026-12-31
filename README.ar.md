@@ -259,9 +259,11 @@ py -m unittest discover -s tests -t . -v
 
 توقيع الكود المجاني مقدم من [SignPath.io](https://signpath.io/)، والشهادة من [SignPath Foundation](https://signpath.org/) *(بانتظار التسجيل والموافقة؛ وحتى تفعيلها تكون الإصدارات غير موقّعة ويُنصح بالتحقق منها عبر ملف `SHA256SUMS.txt`)*.
 
+- **الملفات الموقّعة:** الملف التنفيذي الرسمي لويندوز (`Mawja.exe`).
 - **المساهمون والمراجعون:** `@ds1s1s1` (عبر [`.github/CODEOWNERS`](.github/CODEOWNERS)).
 - **المعتمدون:** `@ds1s1s1`.
 - **مصدر البناء:** تُبنى الإصدارات الرسمية (`Mawja.exe` و`Mawja.apk`) على خوادم GitHub عبر [`.github/workflows/release.yml`](.github/workflows/release.yml).
+- **سياسة الخصوصية:** راجع ملف [`PRIVACY.md`](PRIVACY.md) لتفاصيل التخزين المحلي وحركة الشبكة والتشخيص الاختياري.
 
 ## إخلاء مسؤولية
 

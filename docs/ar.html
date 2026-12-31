@@ -57,7 +57,7 @@
 <div><dt>الكود كله منشور</dt><dd>كل سطر في البرنامج <a href="https://github.com/ds1s1s1/Mawja">منشور في GitHub</a>، وتستطيع بناءه بنفسك بدل تحميله جاهزاً.</dd></div>
 <div><dt>كلمة مرور الراوتر تبقى في جهازك</dt><dd>لا حساب ولا تسجيل. تُحفظ كلمة المرور مشفّرة على جهازك، ولا يستخدمها البرنامج إلا للدخول إلى راوترك.</dd></div>
 <div><dt>ما الذي يتصل به؟</dt><dd>راوترك أولاً، ثم خوادم عامة مثل Cloudflare وGoogle لقياس البنق والسرعة، وGitHub لمعرفة هل نزل إصدار جديد. ويرسل حزماً صغيرة إلى Cloudflare لإبقاء دمج الترددات نشطاً، وتستطيع إيقافها. تقارير الأعطال مغلقة ما لم تفعّلها.</dd></div>
-<div><dt>لماذا قد يحذّرك ويندوز؟</dt><dd>لأن الملف بلا توقيع رقمي مدفوع. للتأكد من أنه الملف الأصلي، قارن بصمته بالبصمة المكتوبة في ملف <span dir="ltr">SHA256SUMS.txt</span> في صفحة الإصدار.</dd></div>
+<div><dt>توقيع الكود</dt><dd>توقيع الكود المجاني مقدم من <a href="https://signpath.io/">SignPath.io</a> والشهادة من <a href="https://signpath.org/">SignPath Foundation</a> (التسجيل قيد الانتظار؛ وحتى تفعيله قد يحذّرك ويندوز وتستطيع التحقق من الملف عبر <span dir="ltr">SHA256SUMS.txt</span>). راجع <a href="https://github.com/ds1s1s1/Mawja/blob/main/README.ar.md#سياسة-توقيع-الكود">سياسة توقيع الكود</a> و<a href="https://github.com/ds1s1s1/Mawja/blob/main/PRIVACY.md">سياسة الخصوصية</a>.</dd></div>
 </dl></section>
 
 <section class="steps"><h2>التحميل من GitHub</h2>
@@ -82,6 +82,6 @@ let t;const set=x=>{clearInterval(t);b.forEach(e=>e.setAttribute('aria-pressed',
 if(x.value==='auto'){const q=['28','3','78'];let i=0;s.dataset.on=still?'all':q[0];if(!still)t=setInterval(()=>s.dataset.on=q[i=(i+1)%3],1100)}else s.dataset.on=x.value};
 b.forEach(e=>e.onclick=()=>set(e));set(b[0])}</script>
 </main>
-<footer><p>مشروع مستقل، غير تابع لهواوي أو Brovi أو ZTE أو TP-Link أو أي مشغّل اتصالات. القفل الخاطئ قد يقطع الإنترنت إلى أن تعيد الراوتر إلى الوضع التلقائي، فاستخدمه على مسؤوليتك.</p><p><a href="https://github.com/ds1s1s1/Mawja">الكود</a> <a href="https://github.com/ds1s1s1/Mawja/issues">الإبلاغ عن مشكلة</a> <a href="https://github.com/ds1s1s1/Mawja/blob/main/LICENSE">الرخصة (MIT)</a></p></footer>
+<footer><p>مشروع مستقل، غير تابع لهواوي أو Brovi أو ZTE أو TP-Link أو أي مشغّل اتصالات. القفل الخاطئ قد يقطع الإنترنت إلى أن تعيد الراوتر إلى الوضع التلقائي، فاستخدمه على مسؤوليتك.</p><p><a href="https://github.com/ds1s1s1/Mawja">الكود</a> <a href="https://github.com/ds1s1s1/Mawja/issues">الإبلاغ عن مشكلة</a> <a href="https://github.com/ds1s1s1/Mawja/blob/main/PRIVACY.md">سياسة الخصوصية</a> <a href="https://github.com/ds1s1s1/Mawja/blob/main/README.ar.md#سياسة-توقيع-الكود">سياسة توقيع الكود</a> <a href="https://github.com/ds1s1s1/Mawja/blob/main/LICENSE">الرخصة (MIT)</a></p></footer>
 </body>
 </html>

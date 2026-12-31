@@ -235,11 +235,13 @@ While working on the interface, `npm run dev` in `ui` opens it in the browser wi
 
 ## Code Signing Policy
 
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(enrollment planned/pending; until active, releases are unsigned and should be verified using `SHA256SUMS.txt` on each release page)*.
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(enrollment pending; until active, releases are unsigned and should be verified using `SHA256SUMS.txt` on each release page)*.
 
+- **Signed artifacts:** Official Windows release binary (`Mawja.exe`). Third-party bundled components are not independently signed by this project unless noted.
 - **Committers and Reviewers:** `@ds1s1s1` (see [`.github/CODEOWNERS`](.github/CODEOWNERS)).
 - **Approvers:** `@ds1s1s1`.
 - **Build Provenance:** Official release artifacts (`Mawja.exe` and `Mawja.apk`) are built cleanly on GitHub-hosted runners via [`.github/workflows/release.yml`](.github/workflows/release.yml).
+- **Privacy Policy:** See [`PRIVACY.md`](PRIVACY.md) for details on local storage, network traffic, and opt-in diagnostics.
 
 ## Disclaimer
 
