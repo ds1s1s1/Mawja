@@ -4,7 +4,7 @@
 
 </div>
 
-<h1 align="center">Mawja (موجة)</h1>
+<h1 align="center">Mawja </h1>
 
 <p align="center">
   <b>Band and cell locking for 4G/5G home routers.</b><br>
